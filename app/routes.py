@@ -8,14 +8,19 @@ from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import JSONResponse
 
 from app.auth import (
+    clear_failed_attempts,
     clear_session_cookie,
+    client_ip_from_request,
     is_auth_enabled,
+    is_rate_limited,
+    record_failed_attempt,
     set_session_cookie,
     verify_password,
     verify_session_request,
 )
 from app.cards_store import HanCardsStore
 from app.dict_store import HanYuDictStore
+from app.guided_learning import get_guided_bundle
 from app.tts import synthesize_tts
 
 
@@ -84,13 +89,26 @@ def create_api_router(dict_store: HanYuDictStore, cards_store: HanCardsStore) ->
         if not is_auth_enabled():
             return JSONResponse({"ok": True, "authRequired": False, "authenticated": True})
 
+        ip = client_ip_from_request(request)
+        if is_rate_limited(ip):
+            return JSONResponse(
+                {"error": "密码错误次数过多，请 1 分钟后再试", "authenticated": False},
+                status_code=429,
+            )
+
         password = str(body.get("password") or "") if isinstance(body, dict) else ""
         if not verify_password(password):
+            record_failed_attempt(ip)
             return JSONResponse({"error": "访问密码错误", "authenticated": False}, status_code=401)
 
+        clear_failed_attempts(ip)
         res = JSONResponse({"ok": True, "authRequired": True, "authenticated": True})
         set_session_cookie(res, request)
         return res
+
+    @router.get("/zh/guided")
+    def guided_learning(level: str = "lv2") -> dict[str, Any]:
+        return get_guided_bundle(level)
 
     @router.get("/zh/search")
     def search_zh(
@@ -100,7 +118,8 @@ def create_api_router(dict_store: HanYuDictStore, cards_store: HanCardsStore) ->
         limit: int = Query(default=30, ge=1, le=60),
     ) -> dict[str, Any]:
         data = dict_store.search(q, category=category, mode=mode, limit=limit)
-        data["existingCard"] = cards_store.find_card_by_term(q) if q.strip() else None
+        resolved_term = str(data.get("query") or q)
+        data["existingCard"] = cards_store.find_card_by_term(resolved_term) if resolved_term.strip() else None
         return data
 
     @router.get("/zh/suggest")

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 
@@ -16,7 +17,15 @@ HANYU_DB_PATH = Path(os.environ.get("HANYU_DB_PATH") or str(DATA_DIR / "hanyu_di
 LOCAL_CARDS_DB_PATH = Path(os.environ.get("LOCAL_CARDS_DB_PATH") or str(DATA_DIR / "hanyu_cards.db"))
 
 APP_PASSWORD = (os.environ.get("APP_PASSWORD") or "").strip()
-SESSION_SECRET = (os.environ.get("SESSION_SECRET") or "hanyudict-deployvera-session-v1").strip()
+_RAW_SESSION_SECRET = (os.environ.get("SESSION_SECRET") or "").strip()
+if _RAW_SESSION_SECRET and _RAW_SESSION_SECRET != "hanyudict-deployvera-session-v1":
+    SESSION_SECRET = _RAW_SESSION_SECRET
+elif APP_PASSWORD:
+    SESSION_SECRET = hashlib.sha256(f"hanyudict::k2::{APP_PASSWORD}".encode("utf-8")).hexdigest()
+else:
+    SESSION_SECRET = "hanyudict-public-readonly-mode"
+
+ENABLE_OPENAPI_DOCS = os.environ.get("ENABLE_OPENAPI_DOCS", "").strip().lower() in ("1", "true", "yes")
 
 CATEGORY_LABELS = {
     "base": "字词基础",

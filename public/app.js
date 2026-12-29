@@ -1,4 +1,4 @@
-/* HanYuDict Frontend SPA (Zero-dependency ES Module) */
+/* HanYuDict Frontend SPA v2 (Guided Learning, Pinyin Search, Security Sanitizer, Quick Quiz) */
 
 const STROKE_MAP = {
   "1": "一",
@@ -8,7 +8,13 @@ const STROKE_MAP = {
   "5": "乙",
 };
 
-const QUICK_TAG_DEFAULTS = ["字源", "古汉语", "成语", "文史", "生僻字"];
+const FONT_MODES = [
+  { label: "A", size: "16px", title: "标准字号" },
+  { label: "A+", size: "18px", title: "舒适阅读字号" },
+  { label: "A++", size: "20px", title: "大字护眼字号" },
+];
+
+const SAFE_DICT_TAGS = new Set(["P", "BR", "I", "B", "A", "DIV", "SPAN", "STRONG", "EM"]);
 
 const state = {
   activeView: "dict",
@@ -35,6 +41,11 @@ const state = {
   suggestReqId: 0,
   searchReqId: 0,
   cancelSuggest: null,
+  activeLevel: "lv2",
+  guidedData: null,
+  guidedPackIdx: 0,
+  fontModeIdx: 0,
+  quizState: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -46,6 +57,37 @@ function escapeHtml(str) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+function sanitizeDictHtml(rawHtml) {
+  const doc = new DOMParser().parseFromString(`<div>${rawHtml || ""}</div>`, "text/html");
+  const root = doc.body.firstElementChild;
+  if (!root) return "";
+
+  const walk = (node) => {
+    for (const child of Array.from(node.childNodes)) {
+      if (child.nodeType === Node.TEXT_NODE) continue;
+      if (child.nodeType !== Node.ELEMENT_NODE) {
+        child.remove();
+        continue;
+      }
+      const tag = child.tagName.toUpperCase();
+      if (!SAFE_DICT_TAGS.has(tag)) {
+        const span = doc.createElement("span");
+        span.textContent = child.textContent || "";
+        child.replaceWith(span);
+        continue;
+      }
+      for (const attr of Array.from(child.attributes)) {
+        const name = attr.name.toLowerCase();
+        if (name === "class" && /^[a-z0-9 _-]+$/i.test(attr.value)) continue;
+        child.removeAttribute(attr.name);
+      }
+      walk(child);
+    }
+  };
+  walk(root);
+  return root.innerHTML;
 }
 
 function debounce(fn, ms) {
@@ -70,6 +112,7 @@ function showToast(msg, duration = 2600) {
   toastTimer = setTimeout(() => el.classList.add("hidden"), duration);
 }
 
+let pendingSlowCalls = 0;
 async function apiFetch(url, options = {}) {
   const opts = {
     credentials: "same-origin",
@@ -79,28 +122,59 @@ async function apiFetch(url, options = {}) {
     },
     ...options,
   };
-  const res = await fetch(url, opts);
-  if (res.status === 401) {
-    state.authRequired = true;
-    state.authenticated = false;
-    showAuthOverlay();
-    throw new Error("需要访问密码解锁");
+  let slowTimer = null;
+  let showedWake = false;
+  slowTimer = setTimeout(() => {
+    showedWake = true;
+    pendingSlowCalls++;
+    $("wakeBanner").classList.remove("hidden");
+  }, 1400);
+
+  try {
+    const res = await fetch(url, opts);
+    if (res.status === 401) {
+      state.authRequired = true;
+      state.authenticated = false;
+      showAuthOverlay();
+      throw new Error("需要访问密码解锁");
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `请求失败 (${res.status})`);
+    }
+    return data;
+  } finally {
+    clearTimeout(slowTimer);
+    if (showedWake) {
+      pendingSlowCalls = Math.max(0, pendingSlowCalls - 1);
+      if (pendingSlowCalls === 0) {
+        $("wakeBanner").classList.add("hidden");
+      }
+    }
   }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || `请求失败 (${res.status})`);
-  }
-  return data;
 }
 
-/* ==================== Theme & Auth ==================== */
+/* ==================== Theme, Font Size, Onboarding & History ==================== */
 
-function initTheme() {
-  const saved = localStorage.getItem("hanyudict_theme");
+function initThemeAndPrefs() {
+  const savedTheme = localStorage.getItem("hanyudict_theme");
   const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-  const theme = saved || (prefersDark ? "dark" : "light");
+  const theme = savedTheme || (prefersDark ? "dark" : "light");
   document.documentElement.setAttribute("data-theme", theme);
-  updateThemeIcon(theme);
+  $("themeToggleBtn").textContent = theme === "dark" ? "☀" : "◐";
+
+  const savedFontIdx = Number(localStorage.getItem("hanyudict_font_idx") || "0");
+  applyFontMode(Number.isFinite(savedFontIdx) ? savedFontIdx : 0);
+
+  const savedLevel = localStorage.getItem("hanyudict_level") || "lv2";
+  if (["lv1", "lv2", "lv3", "lv4"].includes(savedLevel)) {
+    state.activeLevel = savedLevel;
+  }
+
+  if (localStorage.getItem("hanyudict_onboarding_seen") !== "1") {
+    $("onboardingStrip").classList.remove("hidden");
+  }
+  renderRecentHistory();
 }
 
 function toggleTheme() {
@@ -108,12 +182,53 @@ function toggleTheme() {
   const next = cur === "dark" ? "light" : "dark";
   document.documentElement.setAttribute("data-theme", next);
   localStorage.setItem("hanyudict_theme", next);
-  updateThemeIcon(next);
+  $("themeToggleBtn").textContent = next === "dark" ? "☀" : "◐";
 }
 
-function updateThemeIcon(theme) {
-  $("themeToggleBtn").textContent = theme === "dark" ? "☀" : "◐";
+function applyFontMode(idx) {
+  const safeIdx = ((idx % FONT_MODES.length) + FONT_MODES.length) % FONT_MODES.length;
+  state.fontModeIdx = safeIdx;
+  const mode = FONT_MODES[safeIdx];
+  document.documentElement.style.setProperty("--dict-font-size", mode.size);
+  $("fontSizeBtn").textContent = mode.label;
+  $("fontSizeBtn").title = `${mode.title}（点击切换）`;
+  localStorage.setItem("hanyudict_font_idx", String(safeIdx));
 }
+
+function getRecentHistory() {
+  try {
+    const arr = JSON.parse(localStorage.getItem("hanyudict_recent") || "[]");
+    return Array.isArray(arr) ? arr.slice(0, 8) : [];
+  } catch {
+    return [];
+  }
+}
+
+function pushRecentHistory(term) {
+  const clean = String(term || "").trim();
+  if (!clean || clean.length > 20) return;
+  const list = getRecentHistory().filter((x) => x !== clean);
+  list.unshift(clean);
+  localStorage.setItem("hanyudict_recent", JSON.stringify(list.slice(0, 8)));
+  renderRecentHistory();
+}
+
+function renderRecentHistory() {
+  const list = getRecentHistory();
+  const wrap = $("recentHistoryWrap");
+  const chips = $("recentHistoryChips");
+  if (!list.length) {
+    wrap.classList.add("hidden");
+    chips.innerHTML = "";
+    return;
+  }
+  wrap.classList.remove("hidden");
+  chips.innerHTML = list
+    .map((w) => `<button type="button" class="chip" data-q="${escapeHtml(w)}">${escapeHtml(w)}</button>`)
+    .join("");
+}
+
+/* ==================== Auth ==================== */
 
 function showAuthOverlay(errorMsg = "") {
   $("authOverlay").classList.remove("hidden");
@@ -162,7 +277,7 @@ function speakWithWebSpeech(text) {
   window.speechSynthesis.cancel();
   const utter = new SpeechSynthesisUtterance(text);
   utter.lang = "zh-CN";
-  utter.rate = 0.92;
+  utter.rate = state.guidedData?.current?.speechRate || 0.92;
   const voices = window.speechSynthesis.getVoices();
   const zhVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith("zh"));
   if (zhVoice) utter.voice = zhVoice;
@@ -189,6 +304,85 @@ function playPronunciation(text, voice = "female") {
   audio.play().catch(triggerFallback);
 }
 
+/* ==================== Guided Learning Levels ==================== */
+
+async function loadGuidedLevel(levelId = state.activeLevel) {
+  state.activeLevel = levelId;
+  localStorage.setItem("hanyudict_level", levelId);
+  document.querySelectorAll("#guidedLevelBar .cat-pill").forEach((b) => {
+    b.classList.toggle("active", b.dataset.level === levelId);
+  });
+  try {
+    const data = await apiFetch(`/api/zh/guided?level=${encodeURIComponent(levelId)}`);
+    state.guidedData = data;
+    state.guidedPackIdx = 0;
+    renderGuidedHomeCard();
+    if (state.lastSearchData && !$("dictResultArea").classList.contains("hidden")) {
+      sortGroupsByActiveLevel(state.lastSearchData);
+      state.activeDictTab = 0;
+      renderSearchResult(state.lastSearchData);
+    }
+  } catch (err) {
+    $("guidedLevelDesc").textContent = `引导路线加载提示：${err.message}`;
+  }
+}
+
+function sortGroupsByActiveLevel(data) {
+  const priority = state.guidedData?.current?.priorityDicts || [];
+  if (!priority.length || !Array.isArray(data?.groups)) return;
+  const prioMap = new Map(priority.map((name, idx) => [name, idx]));
+  data.groups.sort((a, b) => {
+    const pa = prioMap.has(a.dict_source) ? prioMap.get(a.dict_source) : 999;
+    const pb = prioMap.has(b.dict_source) ? prioMap.get(b.dict_source) : 999;
+    if (pa !== pb) return pa - pb;
+    return 0;
+  });
+}
+
+function renderGuidedHomeCard() {
+  const cur = state.guidedData?.current;
+  if (!cur) return;
+  $("guidedLevelDesc").textContent = `${cur.audience}｜${cur.summary}`;
+  const packs = cur.dailyPacks || [];
+  if (!packs.length) return;
+  const pack = packs[state.guidedPackIdx % packs.length];
+  $("guidedPackTitle").textContent = pack.title;
+  $("guidedPackGoal").textContent = pack.goal;
+  $("guidedSwitchPackBtn").classList.toggle("hidden", packs.length <= 1);
+  $("guidedBatchSaveBtn").textContent = `+ 整组收进研习卡 (${pack.items.length} 张)`;
+
+  $("guidedPackGrid").innerHTML = pack.items
+    .map(
+      (it) => `
+      <button type="button" class="guided-item" data-jump-guided="${escapeHtml(it.term)}">
+        <div class="guided-item-top">
+          <strong>${escapeHtml(it.term)}</strong>
+          <span class="ipa">${escapeHtml(it.reading)}</span>
+        </div>
+        <div class="guided-item-bridge">${escapeHtml(it.origin_meaning)} → <b>${escapeHtml(it.modern_meaning)}</b></div>
+        ${it.tip ? `<div class="guided-item-tip">💡 ${escapeHtml(it.tip)}</div>` : ""}
+      </button>`
+    )
+    .join("");
+}
+
+async function saveActiveGuidedPack() {
+  const cur = state.guidedData?.current;
+  const packs = cur?.dailyPacks || [];
+  if (!packs.length) return;
+  const pack = packs[state.guidedPackIdx % packs.length];
+  try {
+    const res = await apiFetch("/api/cards/batch", {
+      method: "POST",
+      body: JSON.stringify({ cards: pack.items, duplicateMode: "skip" }),
+    });
+    showToast(`已将「${pack.title}」导入：新增 ${res.inserted} 张（已有跳过 ${res.skipped} 张）`);
+    await refreshCards();
+  } catch (err) {
+    showToast(`导入引导卡包失败：${err.message}`);
+  }
+}
+
 /* ==================== View Navigation ==================== */
 
 function switchView(view) {
@@ -209,10 +403,12 @@ function goHomeReset() {
   $("dictSearchInput").value = "";
   $("dictClearBtn").classList.add("hidden");
   $("dictSuggestList").classList.add("hidden");
+  $("dictSuggestList").innerHTML = "";
   $("dictResultArea").classList.add("hidden");
   $("dictResultArea").innerHTML = "";
   $("dictEmptyState").classList.remove("hidden");
   state.lastSearchData = null;
+  renderRecentHistory();
 }
 
 /* ==================== Dictionary Lookup ==================== */
@@ -298,8 +494,12 @@ async function performSearch(rawQuery) {
     const url = `/api/zh/search?q=${encodeURIComponent(q)}&category=${encodeURIComponent(state.category)}&mode=${encodeURIComponent(state.searchMode)}&limit=36`;
     const data = await apiFetch(url);
     if (reqId !== state.searchReqId) return;
+    sortGroupsByActiveLevel(data);
     state.lastSearchData = data;
     state.activeDictTab = 0;
+    if (data.query && data.groups?.length) {
+      pushRecentHistory(data.query);
+    }
     renderSearchResult(data);
   } catch (err) {
     if (reqId !== state.searchReqId) return;
@@ -335,6 +535,31 @@ function renderCharMetaHtml(m) {
     .join("")}</div>`;
 }
 
+function renderWordFamilyHtml(family, curChar) {
+  if (!family || !family.members?.length) return "";
+  return `
+    <div class="family-card">
+      <div class="family-head">
+        <div>
+          <span class="topic-tag">同声旁字族串学 · 「${escapeHtml(family.root)}」(${escapeHtml(family.root_pinyin)})</span>
+          <span class="muted" style="margin-left:8px;">${escapeHtml(family.core_sense)}</span>
+        </div>
+        <button type="button" class="tiny-btn" id="batchSaveFamilyBtn">+ 整族批量制卡 (${family.members.length}字)</button>
+      </div>
+      <div class="family-grid">
+        ${family.members
+          .map(
+            (m) => `
+          <button type="button" class="family-cell ${m.char === curChar ? "current" : ""}" data-jump-word="${escapeHtml(m.char)}">
+            <strong>${escapeHtml(m.char)}</strong> <span class="muted">${escapeHtml(m.pinyin)}</span>
+            <small>${escapeHtml(m.note)}</small>
+          </button>`
+          )
+          .join("")}
+      </div>
+    </div>`;
+}
+
 function renderSearchResult(data) {
   const area = $("dictResultArea");
   if (!data.ready) {
@@ -348,6 +573,19 @@ function renderSearchResult(data) {
   const simpNote =
     data.querySimp && data.querySimp !== q
       ? `<span class="ipa">简体互搜：${escapeHtml(data.querySimp)}</span>`
+      : "";
+
+  const pinyinBanner =
+    data.pinyinMatches?.length > 1
+      ? `<div class="pinyin-banner">
+          <span class="muted">拼音「${escapeHtml(data.rawQuery || q)}」匹配到：</span>
+          ${data.pinyinMatches
+            .slice(0, 10)
+            .map(
+              (pm) => `<button type="button" class="chip" data-jump-word="${escapeHtml(pm.word)}">${escapeHtml(pm.word)} <small class="muted">${escapeHtml(pm.pinyin || "")}</small></button>`
+            )
+            .join("")}
+        </div>`
       : "";
 
   const bannerHtml = `
@@ -368,6 +606,7 @@ function renderSearchResult(data) {
   `;
 
   const metaHtml = renderCharMetaHtml(data.charMeta);
+  const familyHtml = renderWordFamilyHtml(data.wordFamily, q);
 
   if (state.searchMode === "fulltext") {
     const ft = data.fulltextMatches || [];
@@ -386,7 +625,7 @@ function renderSearchResult(data) {
             </div>
             <span class="tag-pill">${escapeHtml(e.dict_source)}</span>
           </div>
-          <div class="dict-html">${e.definition}</div>
+          <div class="dict-html">${sanitizeDictHtml(e.definition)}</div>
         </article>`
       )
       .join("");
@@ -416,7 +655,7 @@ function renderSearchResult(data) {
     renderRelatedSection("包含该字词的相关词条 / 成语", data.containsMatches || []),
   ].join("");
 
-  area.innerHTML = `${bannerHtml}${metaHtml}${dictBodyHtml}${relatedHtml}`;
+  area.innerHTML = `${pinyinBanner}${bannerHtml}${metaHtml}${familyHtml}${dictBodyHtml}${relatedHtml}`;
 }
 
 function renderGroupEntries(group) {
@@ -431,7 +670,7 @@ function renderGroupEntries(group) {
             </div>`
           : "";
       const sep = idx > 0 ? `<hr style="border:0;border-top:1px dashed var(--border);margin:14px 0;">` : "";
-      return `${sep}${header}<div class="dict-html">${e.definition}</div>`;
+      return `${sep}${header}<div class="dict-html">${sanitizeDictHtml(e.definition)}</div>`;
     })
     .join("");
 }
@@ -505,7 +744,7 @@ async function fetchStrokeMatches(seq) {
   }
 }
 
-/* ==================== HanCards Review & Library ==================== */
+/* ==================== HanCards Review, Quick Quiz & Library ==================== */
 
 async function refreshCards() {
   try {
@@ -519,6 +758,9 @@ async function refreshCards() {
     renderTagSelectors();
     renderReviewStage();
     renderCardsLibrary();
+    if (state.cardsSubTab === "quiz") {
+      renderQuizStage();
+    }
   } catch (err) {
     showToast(`加载研习卡片失败：${err.message}`);
   }
@@ -588,9 +830,9 @@ function renderReviewStage() {
     stage.innerHTML = `
       <div class="dict-panel" style="text-align:center;padding:34px 20px;">
         <p style="font-size:20px;font-weight:700;margin:0 0 8px;">今日待复习已清空</p>
-        <p class="muted" style="margin-bottom:16px;">去「字词研读」查古今字义或点右上角「批量速记制卡」，随时沉淀新的汉语微卡片。</p>
+        <p class="muted" style="margin-bottom:16px;">去「字词研读」选择适合程度的每日引导卡片，或切换到「趣味小测」检验近期掌握。</p>
         <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">
-          <button type="button" class="primary-btn" id="emptyGoDictBtn">去查词研读</button>
+          <button type="button" class="primary-btn" id="emptyGoDictBtn">去选词研读</button>
           <button type="button" class="ghost-btn" id="emptyNewCardBtn">+ 新建卡片</button>
         </div>
       </div>`;
@@ -657,18 +899,110 @@ function renderReviewStage() {
   `;
 }
 
-async function submitReview(cardId, rating) {
+async function submitReview(cardId, rating, silent = false) {
   try {
     await apiFetch(`/api/cards/${cardId}/review`, {
       method: "POST",
       body: JSON.stringify({ rating }),
     });
-    const hints = { again: "已安排 1 分钟后再巩固", hard: "已缩短复习间隔", good: "掌握加深，已推迟下次复习" };
-    showToast(hints[rating] || "已记录复习进度");
+    if (!silent) {
+      const hints = { again: "已安排 1 分钟后再巩固", hard: "已缩短复习间隔", good: "掌握加深，已推迟下次复习" };
+      showToast(hints[rating] || "已记录复习进度");
+    }
     await refreshCards();
   } catch (err) {
     showToast(`提交失败：${err.message}`);
   }
+}
+
+/* ==================== 3-Choice Quick Quiz ==================== */
+
+function buildNextQuizQuestion(excludeId = null) {
+  const pool = state.cards.filter((c) => c.origin_meaning && c.modern_meaning);
+  if (pool.length < 3) return null;
+  const due = pool.filter((c) => Number(c.next_review_at) <= Math.floor(Date.now() / 1000) && c.id !== excludeId);
+  const candidates = due.length ? due : pool.filter((c) => c.id !== excludeId);
+  const target = candidates[Math.floor(Math.random() * candidates.length)] || pool[0];
+  const distractors = pool
+    .filter((c) => c.id !== target.id)
+    .sort(() => Math.random() - 0.5)
+    .slice(0, 2);
+
+  const askModern = Math.random() < 0.5;
+  const options = [target, ...distractors]
+    .sort(() => Math.random() - 0.5)
+    .map((c) => ({
+      id: c.id,
+      label: askModern ? c.modern_meaning : `${c.term}${c.reading ? ` (${c.reading})` : ""}`,
+      isTarget: c.id === target.id,
+    }));
+
+  return {
+    card: target,
+    askModern,
+    prompt: askModern
+      ? `「${target.term}」（本义：${target.origin_meaning}）在现代最贴切的含义是？`
+      : `本义 / 出处为「${target.origin_meaning}」，现代指「${target.modern_meaning}」的是哪一个词？`,
+    options,
+    answeredId: null,
+  };
+}
+
+function renderQuizStage() {
+  const stage = $("quizStage");
+  if (state.cards.length < 3) {
+    stage.innerHTML = `<div class="dict-panel muted" style="text-align:center;">研习卡满 3 张即可开启随堂 3 选 1 小测！</div>`;
+    return;
+  }
+  if (!state.quizState) {
+    state.quizState = buildNextQuizQuestion();
+  }
+  const q = state.quizState;
+  if (!q) {
+    stage.innerHTML = `<div class="dict-panel muted">暂无可测验卡片。</div>`;
+    return;
+  }
+
+  const answered = q.answeredId !== null;
+  const card = q.card;
+  stage.innerHTML = `
+    <div class="quiz-stage">
+      <div class="quiz-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <span class="topic-tag">趣味随堂 3 选 1</span>
+          ${q.askModern ? `<button type="button" class="tiny-btn" data-speak="${escapeHtml(card.term)}" data-voice="female">🔊 听发音</button>` : ""}
+        </div>
+        <div class="quiz-prompt">${escapeHtml(q.prompt)}</div>
+        <div class="quiz-options">
+          ${q.options
+            .map((opt, idx) => {
+              let cls = "";
+              if (answered) {
+                if (opt.isTarget) cls = "correct";
+                else if (opt.id === q.answeredId) cls = "wrong";
+              }
+              return `
+                <button type="button" class="quiz-opt ${cls}" data-quiz-opt="${opt.id}" ${answered ? "disabled" : ""}>
+                  <span>${idx + 1}. ${escapeHtml(opt.label)}</span>
+                  ${answered && opt.isTarget ? "<span>✓ 正确答案</span>" : ""}
+                </button>`;
+            })
+            .join("")}
+        </div>
+        ${
+          answered
+            ? `<div class="quiz-feedback">
+                <div class="tile-bridge" style="margin-bottom:8px;"><strong>${escapeHtml(card.term)}</strong>（${escapeHtml(card.reading || "—")}）：${escapeHtml(card.origin_meaning)} → <b>${escapeHtml(card.modern_meaning)}</b></div>
+                ${card.mnemonic ? `<div class="mnemonic-box" style="margin-bottom:8px;"><strong>记忆提示</strong>${escapeHtml(card.mnemonic)}</div>` : ""}
+                <div style="display:flex;justify-content:flex-end;gap:8px;">
+                  <button type="button" class="ghost-btn" id="quizLookupBtn">查完整辞书</button>
+                  <button type="button" class="primary-btn" id="quizNextBtn">下一题 →</button>
+                </div>
+              </div>`
+            : `<div style="margin-top:12px;text-align:right;"><button type="button" class="tiny-btn" id="quizNextBtn">跳过换一题</button></div>`
+        }
+      </div>
+    </div>`;
 }
 
 function getFilteredLibraryCards() {
@@ -759,7 +1093,7 @@ async function runBulkAction(action, tag = "") {
   }
 }
 
-/* ==================== Card Modal & Quick Fill ==================== */
+/* ==================== Smart Card Modal & 3-Field Auto-Parse ==================== */
 
 function stripHtmlForRef(htmlStr) {
   const tmp = document.createElement("div");
@@ -768,8 +1102,59 @@ function stripHtmlForRef(htmlStr) {
 }
 
 function extractExampleCandidate(plainText) {
-  const m = plainText.match(/(?:《[^》]{1,20}》[^。；！]{2,40}[。；]|(?:如|例)[：:]\s*[^。；\n]{4,50}[。；]?)/);
+  const m = plainText.match(/(?:《[^》]{1,20}》[^。；！]{2,40}[。；]|(?:如|例|示例)[：:]\s*[^。；\n]{4,50}[。；]?)/);
   return m ? m[0].trim() : "";
+}
+
+function extractSmartCardDraft(data) {
+  const groups = data.groups || [];
+  const activeGroup = groups[state.activeDictTab] || groups[0];
+  const refText = activeGroup?.entries?.[0] ? stripHtmlForRef(activeGroup.entries[0].definition).slice(0, 420) : "";
+
+  let origin = "";
+  let modern = "";
+  let example = "";
+
+  // Prefer etymology/classical dicts for origin_meaning
+  const originGroup = groups.find((g) => ["说文解字", "汉字基因字典", "古汉语常用字字典", "康熙字典", "中国诗词典故词典"].includes(g.dict_source)) || activeGroup;
+  if (originGroup?.entries?.[0]) {
+    const txt = stripHtmlForRef(originGroup.entries[0].definition);
+    const taggedOrigin = txt.match(/(?:【(?:本义|出处|字源|字解)】|本义[：:])\s*([^。；\n]{3,90})/);
+    origin = (taggedOrigin ? taggedOrigin[1] : txt.split(/[。；\n]/)[0]).slice(0, 110).trim();
+  }
+
+  // Prefer modern/idiom dicts for modern_meaning
+  const modernGroup = groups.find((g) => ["现代汉语词典V3", "现代汉语词典", "高级汉语成语词典", "中华成语词典", "超级新华字典"].includes(g.dict_source)) || activeGroup;
+  if (modernGroup?.entries?.[0]) {
+    const txt = stripHtmlForRef(modernGroup.entries[0].definition);
+    const taggedMod = txt.match(/(?:【释义】|引申[为指]?[：:]?|[①1][\s.、]*)\s*([^。；\n]{3,90})/);
+    const cand = (taggedMod ? taggedMod[1] : txt.split(/[。；\n]/).slice(originGroup === modernGroup ? 1 : 0, 2).join("；")).slice(0, 110).trim();
+    if (cand && cand !== origin) {
+      modern = cand;
+    }
+  }
+
+  for (const g of groups) {
+    if (!g.entries?.[0]) continue;
+    const ex = extractExampleCandidate(stripHtmlForRef(g.entries[0].definition));
+    if (ex) {
+      example = ex;
+      break;
+    }
+  }
+
+  const catTagMap = { etymology: "字源", idiom: "成语", history: "文史", base: "" };
+  const defaultTags = activeGroup ? catTagMap[activeGroup.category] || "" : "";
+
+  return {
+    term: data.query,
+    reading: getBestReading(data),
+    refText,
+    origin,
+    modern,
+    example,
+    defaultTags,
+  };
 }
 
 function openCardModal(card = null, dictSeed = null) {
@@ -777,27 +1162,29 @@ function openCardModal(card = null, dictSeed = null) {
   $("cardModalTitle").textContent = card ? `编辑研习卡 · ${card.term}` : "制作为汉语研习卡 · 本义 → 今义";
   $("cardTermInput").value = card ? card.term : dictSeed?.term || "";
   $("cardReadingInput").value = card ? card.reading || "" : dictSeed?.reading || "";
-  $("cardOriginInput").value = card ? card.origin_meaning || "" : "";
-  $("cardModernInput").value = card ? card.modern_meaning || "" : "";
+  $("cardOriginInput").value = card ? card.origin_meaning || "" : dictSeed?.origin || "";
+  $("cardModernInput").value = card ? card.modern_meaning || "" : dictSeed?.modern || "";
   $("cardMnemonicInput").value = card ? card.mnemonic || "" : "";
-  $("cardExampleInput").value = card ? card.example || "" : "";
+  $("cardExampleInput").value = card ? card.example || "" : dictSeed?.example || "";
   $("cardTagsInput").value = card ? card.tags || "" : dictSeed?.defaultTags || "";
 
   const refBox = $("cardDictRefBox");
   const refPlain = dictSeed?.refText || "";
   if (refPlain) {
     $("cardDictRefText").textContent = refPlain;
-    const ex = extractExampleCandidate(refPlain);
+    const ex = dictSeed?.example || extractExampleCandidate(refPlain);
     $("fillExFromRefBtn").classList.toggle("hidden", !ex);
     $("fillExFromRefBtn").dataset.ex = ex;
+    $("cardAutoFillNote").classList.toggle("hidden", !(!card && (dictSeed?.origin || dictSeed?.modern)));
     refBox.classList.remove("hidden");
   } else {
     refBox.classList.add("hidden");
+    $("cardAutoFillNote").classList.add("hidden");
     $("cardDictRefText").textContent = "";
   }
 
   $("cardModal").classList.remove("hidden");
-  setTimeout(() => ($("cardOriginInput").value ? $("cardTermInput") : $("cardOriginInput")).focus(), 40);
+  setTimeout(() => ($("cardOriginInput").value ? $("cardMnemonicInput") : $("cardOriginInput")).focus(), 40);
 }
 
 function closeCardModal() {
@@ -811,21 +1198,7 @@ function openMakeCardFromCurrentLookup() {
     openCardModal(data.existingCard);
     return;
   }
-  const groups = data.groups || [];
-  const activeGroup = groups[state.activeDictTab] || groups[0];
-  let refText = "";
-  let defaultTags = "";
-  if (activeGroup && activeGroup.entries?.length) {
-    refText = stripHtmlForRef(activeGroup.entries[0].definition).slice(0, 420);
-    const catTagMap = { etymology: "字源", idiom: "成语", history: "文史", base: "" };
-    defaultTags = catTagMap[activeGroup.category] || "";
-  }
-  openCardModal(null, {
-    term: data.query,
-    reading: getBestReading(data),
-    refText,
-    defaultTags,
-  });
+  openCardModal(null, extractSmartCardDraft(data));
 }
 
 /* ==================== Smart Batch Paste Parser ==================== */
@@ -939,8 +1312,7 @@ function parseBatchText(raw, defaultTagsRaw) {
     if (item && item.term && (item.origin_meaning || item.modern_meaning)) {
       const extraTags = parseTagsList(defaultTagsRaw);
       const ownTags = parseTagsList(item.tags);
-      const mergedTags = Array.from(new Set([...ownTags, ...extraTags])).join(", ");
-      item.tags = mergedTags;
+      item.tags = Array.from(new Set([...ownTags, ...extraTags])).join(", ");
       parsed.push(item);
     }
   }
@@ -1009,9 +1381,36 @@ function bindEvents() {
     btn.addEventListener("click", () => switchView(btn.dataset.view));
   });
 
+  $("fontSizeBtn").addEventListener("click", () => {
+    applyFontMode(state.fontModeIdx + 1);
+    showToast(`已切换为：${FONT_MODES[state.fontModeIdx].title}`);
+  });
   $("themeToggleBtn").addEventListener("click", toggleTheme);
   $("settingsBtn").addEventListener("click", openSettingsModal);
   $("closeSettingsBtn").addEventListener("click", () => $("settingsModal").classList.add("hidden"));
+
+  $("dismissOnboardingBtn").addEventListener("click", () => {
+    $("onboardingStrip").classList.add("hidden");
+    localStorage.setItem("hanyudict_onboarding_seen", "1");
+  });
+
+  $("guidedLevelBar").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-level]");
+    if (btn) loadGuidedLevel(btn.dataset.level);
+  });
+  $("guidedSwitchPackBtn").addEventListener("click", () => {
+    state.guidedPackIdx += 1;
+    renderGuidedHomeCard();
+  });
+  $("guidedBatchSaveBtn").addEventListener("click", saveActiveGuidedPack);
+  $("guidedPackGrid").addEventListener("click", (e) => {
+    const item = e.target.closest("[data-jump-guided]");
+    if (item) {
+      setCategory("", false);
+      setSearchMode("dict", false);
+      performSearch(item.dataset.jumpGuided);
+    }
+  });
 
   // Auth form
   $("authForm").addEventListener("submit", async (e) => {
@@ -1031,6 +1430,7 @@ function bindEvents() {
       }
       state.authenticated = true;
       hideAuthOverlay();
+      loadGuidedLevel(state.activeLevel);
       refreshCards();
       showToast("解锁成功");
     } catch (err) {
@@ -1101,9 +1501,13 @@ function bindEvents() {
     const chip = e.target.closest("[data-q]");
     if (chip) performSearch(chip.dataset.q);
   });
+  $("recentHistoryChips").addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-q]");
+    if (chip) performSearch(chip.dataset.q);
+  });
 
   // Delegated interactions in search result area
-  $("dictResultArea").addEventListener("click", (e) => {
+  $("dictResultArea").addEventListener("click", async (e) => {
     const audioBtn = e.target.closest("[data-speak]");
     if (audioBtn) {
       playPronunciation(audioBtn.dataset.speak, audioBtn.dataset.voice || "female");
@@ -1111,6 +1515,28 @@ function bindEvents() {
     }
     if (e.target.closest("#bannerMakeCardBtn")) {
       openMakeCardFromCurrentLookup();
+      return;
+    }
+    if (e.target.closest("#batchSaveFamilyBtn") && state.lastSearchData?.wordFamily) {
+      const fam = state.lastSearchData.wordFamily;
+      const cardsPayload = fam.members.map((m) => ({
+        term: m.char,
+        reading: m.pinyin,
+        origin_meaning: `${fam.root}字族：${fam.core_sense}`,
+        modern_meaning: m.note,
+        mnemonic: `同声旁「${fam.root}」同源串联记忆`,
+        tags: `字源, 字族, ${fam.root}字族`,
+      }));
+      try {
+        const res = await apiFetch("/api/cards/batch", {
+          method: "POST",
+          body: JSON.stringify({ cards: cardsPayload, duplicateMode: "skip" }),
+        });
+        showToast(`「${fam.root}」字族已收录：新增 ${res.inserted} 张（跳过 ${res.skipped} 张）`);
+        await refreshCards();
+      } catch (err) {
+        showToast(`字族制卡失败：${err.message}`);
+      }
       return;
     }
     const tabBtn = e.target.closest(".dict-tab");
@@ -1190,21 +1616,24 @@ function bindEvents() {
   });
 
   // Cards sub-tabs & controls
-  $("subReviewBtn").addEventListener("click", () => {
-    state.cardsSubTab = "review";
-    $("subReviewBtn").classList.add("active");
-    $("subListBtn").classList.remove("active");
-    $("cardsReviewPane").classList.remove("hidden");
-    $("cardsListPane").classList.add("hidden");
-  });
-  $("subListBtn").addEventListener("click", () => {
-    state.cardsSubTab = "list";
-    $("subListBtn").classList.add("active");
-    $("subReviewBtn").classList.remove("active");
-    $("cardsListPane").classList.remove("hidden");
-    $("cardsReviewPane").classList.add("hidden");
-    renderCardsLibrary();
-  });
+  const setCardsSubTab = (sub) => {
+    state.cardsSubTab = sub;
+    $("subReviewBtn").classList.toggle("active", sub === "review");
+    $("subQuizBtn").classList.toggle("active", sub === "quiz");
+    $("subListBtn").classList.toggle("active", sub === "list");
+    $("cardsReviewPane").classList.toggle("hidden", sub !== "review");
+    $("cardsQuizPane").classList.toggle("hidden", sub !== "quiz");
+    $("cardsListPane").classList.toggle("hidden", sub !== "list");
+    if (sub === "quiz") {
+      state.quizState = buildNextQuizQuestion();
+      renderQuizStage();
+    } else if (sub === "list") {
+      renderCardsLibrary();
+    }
+  };
+  $("subReviewBtn").addEventListener("click", () => setCardsSubTab("review"));
+  $("subQuizBtn").addEventListener("click", () => setCardsSubTab("quiz"));
+  $("subListBtn").addEventListener("click", () => setCardsSubTab("list"));
 
   $("reviewTagBar").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-rtag]");
@@ -1246,6 +1675,36 @@ function bindEvents() {
     const flipCard = e.target.closest("#activeFlipCard");
     if (flipCard) {
       flipCard.classList.toggle("flipped");
+    }
+  });
+
+  // Quick Quiz interactions
+  $("quizStage").addEventListener("click", (e) => {
+    const audioBtn = e.target.closest("[data-speak]");
+    if (audioBtn) {
+      playPronunciation(audioBtn.dataset.speak, audioBtn.dataset.voice || "female");
+      return;
+    }
+    const optBtn = e.target.closest("[data-quiz-opt]");
+    if (optBtn && state.quizState && state.quizState.answeredId === null) {
+      const pickedId = Number(optBtn.dataset.quizOpt);
+      state.quizState.answeredId = pickedId;
+      const isRight = pickedId === state.quizState.card.id;
+      renderQuizStage();
+      submitReview(state.quizState.card.id, isRight ? "good" : "hard", true);
+      return;
+    }
+    if (e.target.closest("#quizLookupBtn") && state.quizState) {
+      switchView("dict");
+      setCategory("", false);
+      setSearchMode("dict", false);
+      performSearch(state.quizState.card.term);
+      return;
+    }
+    if (e.target.closest("#quizNextBtn")) {
+      const prevId = state.quizState?.card?.id || null;
+      state.quizState = buildNextQuizQuestion(prevId);
+      renderQuizStage();
     }
   });
 
@@ -1354,11 +1813,7 @@ function bindEvents() {
     const raw = $("cardDictRefText").textContent.trim();
     if (!raw) return;
     const snippet = raw.split(/[。；\n]/)[0].slice(0, 120).trim();
-    if (snippet && !$("cardOriginInput").value.trim()) {
-      $("cardOriginInput").value = snippet;
-    } else if (snippet) {
-      $("cardModernInput").value = snippet;
-    }
+    if (snippet) $("cardOriginInput").value = snippet;
   });
   $("fillExFromRefBtn").addEventListener("click", () => {
     const ex = $("fillExFromRefBtn").dataset.ex || "";
@@ -1451,7 +1906,8 @@ function bindEvents() {
         method: "POST",
         body: JSON.stringify({ cards, mode }),
       });
-      showToast(`恢复完成：共导入 ${res.imported} 张卡片`);
+      const count = res.imported ?? res.total ?? 0;
+      showToast(`恢复完成：共导入 ${count} 张卡片`);
       await refreshCards();
     } catch (err) {
       showToast(`导入失败：${err.message}`);
@@ -1475,10 +1931,11 @@ function bindEvents() {
 }
 
 async function boot() {
-  initTheme();
+  initThemeAndPrefs();
   bindEvents();
   const ok = await checkAuthOnBoot();
   if (ok) {
+    loadGuidedLevel(state.activeLevel);
     refreshCards();
   }
 }

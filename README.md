@@ -4,10 +4,11 @@
 
 ## 核心能力
 
-- **全量 28 部汉语辞书 + 简繁穿透互搜**：涵盖《汉语大词典》《现代汉语词典》《超级新华字典》《汉语辞海》《说文解字》《康熙字典》《汉字基因字典》《古汉语常用字字典》《高级汉语成语词典》《历代职官》《中国地名由来》《本草纲目》等，输入简体或繁体自动交叉命中。
+- **全量 28 部汉语辞书 + 简繁穿透 + 拼音模糊检索**：涵盖《汉语大词典》《现代汉语词典》《超级新华字典》《汉语辞海》《说文解字》《康熙字典》《汉字基因字典》《古汉语常用字字典》《高级汉语成语词典》《历代职官》《中国地名由来》《本草纲目》等，支持简体、繁体与去声调全拼（如 `lanshang`）交叉检索。
+- **Lv.1–Lv.4 分级引导学习 + 同声旁字族串学**：按启蒙打底、阅读提升、文言进阶、字源考据四档提供每日 3 分钟引导词包、辞书标签智能优先级排序与「甫/青/包/寺/俞」等声旁字族串联记忆。
 - **单字字元卡片 + 五笔画交互检字**：内置 20,901 个单字拼音、注音、部首、总笔画、笔顺号、Unicode / GBK / 郑码元数据；遇到生僻字可通过交互式五笔画键盘（`1 一 / 2 丨 / 3 丿 / 4 丶 / 5 乙`）按书写顺序反查。
 - **SQLite FTS5 全文出处检索**：毫秒级跨 124 万词条反查古籍篇名、诗句、作者或典故引语。
-- **汉语研习微卡片 (`HanCards`)**：支持 SM-2 间隔重复复习、一键从辞书填入本义/例句、批量粘贴笔记与 Markdown 表格制卡、自动补全拼音、批量加标签/重置待复习，以及 JSON / Markdown 无损冷备份。
+- **汉语研习微卡片 (`HanCards`) + 趣味 3 选 1 小测**：支持 SM-2 间隔重复复习、3 选 1 随堂趣味小测、智能三栏拆解预填本义/今义/例句、批量粘贴笔记与 Markdown 表格制卡、自动补全拼音、批量管理，以及 JSON / Markdown 无损冷备份。
 - **普通话女声 / 男声自然朗读**：后端集成 `edge-tts`（`XiaoxiaoNeural` / `YunxiNeural`），失败时自动回退浏览器 `Web Speech API`。
 
 ## 架构设计
@@ -44,12 +45,13 @@ uvicorn main:app --host 0.0.0.0 --port 3000
 | --- | --- | --- |
 | `PORT` | 否 | 服务监听端口，默认 `3000` |
 | `DATABASE_URL` | 线上建议 | DeployVera 托管 PostgreSQL 连接串；未配置时使用本地 SQLite |
-| `APP_PASSWORD` | 否 | 单密码访问锁（配置后需登录才可查词或读写卡片） |
+| `APP_PASSWORD` | 否 | 单密码访问锁（内置每分钟 8 次防爆破限流） |
+| `SESSION_SECRET` | 否 | Cookie 会话签名密钥（配置 `APP_PASSWORD` 且未设此时自动安全派生） |
+| `ENABLE_OPENAPI_DOCS` | 否 | 默认 `false`（生产环境隐藏 `/docs` 与 `/openapi.json`） |
 | `HANYU_DB_PATH` | 否 | 只读辞书 `.db` 路径，默认 `./data/hanyu_dict.db` |
 | `EDGE_TTS_ENABLED` | 否 | 是否启用服务端 `edge-tts`，默认 `true` |
 
-## 部署（DeployVera + 自定义域名）
+## 部署（Enzonic Deploy / DeployVera + 自定义域名）
 
-1. 仓库根目录提供多阶段 `Dockerfile`，构建阶段自动执行 `scripts/compile_zh_db.py` 将 `data/*.jsonl.gz` 编译为 `/app/data/hanyu_dict.db` 并清理中间构建依赖。
-2. 在 DeployVera 选择 Dockerfile 构建模式，服务端口设为 `3000`，关联托管 PostgreSQL（自动注入 `DATABASE_URL`）。
-3. 绑定自定义域名 `hanyu.zhoujing.eu.org`（按 DeployVera 域名验证提示配置 Cloudflare DNS `TXT` + `CNAME`）。
+1. 仓库根目录提供多阶段 `Dockerfile`，构建阶段自动执行 `scripts/compile_zh_db.py` 将 `data/*.jsonl.gz` 编译为含拼音与 FTS5 索引的 `/app/data/hanyu_dict.db`。
+2. 支持 **Enzonic Deploy**（3 GB/库 PostgreSQL 17 + 原生自定义域名 `CNAME -> cname.enzonic.dev` HTTPS）与 **DeployVera** 双平台独立部署。

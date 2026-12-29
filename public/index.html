@@ -31,6 +31,7 @@
         </nav>
 
         <div class="topbar-actions">
+          <button class="icon-btn font-btn" id="fontSizeBtn" title="切换正文字号（标准 / 舒适 / 大字护眼）" aria-label="切换字号">A</button>
           <button class="icon-btn" id="themeToggleBtn" title="切换浅色 / 深色护眼主题" aria-label="切换主题">◐</button>
           <button class="icon-btn" id="settingsBtn" title="系统状态与导出备份" aria-label="设置与备份">⚙</button>
         </div>
@@ -38,6 +39,9 @@
     </header>
 
     <main class="main-wrap">
+      <div id="wakeBanner" class="wake-banner hidden" role="status">
+        <span>⏳ 云端容器或数据库正在从休眠唤醒（约 2–5 秒），请稍候...</span>
+      </div>
       <!-- View 1: Deep Chinese Lookup -->
       <section id="view-dict" class="view active">
         <div class="search-card">
@@ -47,7 +51,7 @@
               id="dictSearchInput"
               class="search-input"
               type="search"
-              placeholder="输入汉字、词语、成语、简繁体或典故关键词..."
+              placeholder="输入汉字、词语、成语、简繁体或拼音 (如 lanshang)..."
               aria-label="汉语查词输入"
             >
             <button type="button" id="dictClearBtn" class="clear-btn hidden" aria-label="清空">✕</button>
@@ -72,15 +76,52 @@
         </div>
 
         <div id="dictEmptyState" class="empty-hero">
+          <div id="onboardingStrip" class="onboarding-strip hidden">
+            <span>💡 <b>快速上手</b>：支持<b>简繁互搜</b>与<b>拼音查词</b>（如 <code>lanshang</code>）；遇生僻字点顶部<b>「五笔画」</b>；点「+ 制作为研习卡」自动拆解本义→今义。</span>
+            <button type="button" id="dismissOnboardingBtn" class="tiny-btn" aria-label="知道了">知道了</button>
+          </div>
+
           <p class="hero-title">一字通古今 · 简繁同源查</p>
-          <p class="hero-sub">汇聚《汉语大词典》《现代汉语》《超级新华》《汉字基因》《说文》《康熙》《高级成语》《历代职官》等 28 部辞书共 124 万词条；输入简体或繁体均可穿透古今。</p>
+          <p class="hero-sub">汇聚《汉语大词典》《现代汉语》《超级新华》《汉字基因》《说文》《康熙》《高级成语》《历代职官》等 28 部辞书共 124 万词条；输入汉字或拼音均可穿透古今。</p>
           <div class="sample-chips" id="dictSampleChips">
             <button type="button" class="chip" data-q="秉">秉 (字源+笔顺)</button>
             <button type="button" class="chip" data-q="龙">龙 / 龍 (简繁同查)</button>
-            <button type="button" class="chip" data-q="理">理 (说文治玉)</button>
+            <button type="button" class="chip" data-q="lanshang">lanshang (拼音直查)</button>
             <button type="button" class="chip" data-q="画龙点睛">画龙点睛</button>
             <button type="button" class="chip" data-q="尚书">尚书 (职官)</button>
-            <button type="button" class="chip" data-q="滥觞">滥觞</button>
+            <button type="button" class="chip" data-q="甫">甫 (同源字族)</button>
+          </div>
+
+          <div id="recentHistoryWrap" class="recent-history hidden">
+            <span class="muted">最近查过：</span>
+            <div id="recentHistoryChips" class="sample-chips"></div>
+          </div>
+
+          <div id="guidedHomeCard" class="guided-card">
+            <div class="guided-head">
+              <div>
+                <span class="topic-tag">分级引导学习</span>
+                <h2 class="guided-title">按您的基础，每日 3 分钟定向突破</h2>
+              </div>
+              <div class="guided-level-bar" id="guidedLevelBar" role="group" aria-label="选择学习程度">
+                <button type="button" class="cat-pill" data-level="lv1">Lv.1 启蒙打底</button>
+                <button type="button" class="cat-pill active" data-level="lv2">Lv.2 阅读提升</button>
+                <button type="button" class="cat-pill" data-level="lv3">Lv.3 文言进阶</button>
+                <button type="button" class="cat-pill" data-level="lv4">Lv.4 字源考据</button>
+              </div>
+            </div>
+            <p class="guided-desc" id="guidedLevelDesc">正在加载专属学习路线...</p>
+            <div class="guided-pack-bar">
+              <div>
+                <strong id="guidedPackTitle" class="guided-pack-name"></strong>
+                <span id="guidedPackGoal" class="muted"></span>
+              </div>
+              <div class="guided-pack-actions">
+                <button type="button" class="tiny-btn" id="guidedSwitchPackBtn">↻ 换一组专题</button>
+                <button type="button" class="primary-btn sm" id="guidedBatchSaveBtn">+ 整组收进研习卡</button>
+              </div>
+            </div>
+            <div id="guidedPackGrid" class="guided-grid"></div>
           </div>
         </div>
 
@@ -172,6 +213,18 @@
               <button type="button" class="chip" data-jump-ft="司马迁">司马迁</button>
             </div>
           </article>
+          <article class="topic-card" id="topicsWordFamilyCard">
+            <span class="topic-tag">同声旁字族树 (Lv.4 推荐)</span>
+            <h3>抓牢一个声旁，串联一串同源汉字</h3>
+            <p>基于宋代右文说与《汉字基因字典》，点击任意字根一次看懂整组同源字形音义。</p>
+            <div class="topic-chips" id="topicsFamilyChips">
+              <button type="button" class="chip" data-jump-dict="甫" data-cat="etymology">甫字族 (辅/捕/哺/浦)</button>
+              <button type="button" class="chip" data-jump-dict="青" data-cat="etymology">青字族 (清/晴/情/精)</button>
+              <button type="button" class="chip" data-jump-dict="包" data-cat="etymology">包字族 (抱/胞/饱/跑)</button>
+              <button type="button" class="chip" data-jump-dict="寺" data-cat="etymology">寺字族 (持/待/时/诗)</button>
+              <button type="button" class="chip" data-jump-dict="俞" data-cat="etymology">俞字族 (喻/愈/愉/输)</button>
+            </div>
+          </article>
         </div>
       </section>
 
@@ -181,6 +234,9 @@
           <div class="seg-control">
             <button type="button" class="seg-btn active" data-sub="review" id="subReviewBtn">
               翻转复习 <span id="subDueCount"></span>
+            </button>
+            <button type="button" class="seg-btn" data-sub="quiz" id="subQuizBtn">
+              趣味小测
             </button>
             <button type="button" class="seg-btn" data-sub="list" id="subListBtn">
               全部卡片
@@ -195,6 +251,10 @@
         <div id="cardsReviewPane">
           <div class="filter-bar" id="reviewTagBar"></div>
           <div id="reviewStage"></div>
+        </div>
+
+        <div id="cardsQuizPane" class="hidden">
+          <div id="quizStage"></div>
         </div>
 
         <div id="cardsListPane" class="hidden">
@@ -244,10 +304,11 @@
           <div class="dict-ref-head">
             <span>当前辞书释义速览</span>
             <div class="dict-ref-actions">
-              <button type="button" class="tiny-btn" id="fillOriginFromRefBtn">填入「本义/出处」</button>
-              <button type="button" class="tiny-btn hidden" id="fillExFromRefBtn">填入「例句」</button>
+              <button type="button" class="tiny-btn" id="fillOriginFromRefBtn">重填「本义」</button>
+              <button type="button" class="tiny-btn hidden" id="fillExFromRefBtn">重填「例句」</button>
             </div>
           </div>
+          <p id="cardAutoFillNote" class="autofill-note hidden">✨ 已自动拆出「本义 / 今义 / 例句」草案，可直接保存或按需微调。</p>
           <p id="cardDictRefText" class="dict-ref-text"></p>
         </div>
 

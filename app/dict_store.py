@@ -4,14 +4,24 @@ import json
 import re
 import sqlite3
 import threading
+import unicodedata
 from pathlib import Path
 from typing import Any
 
 from app.config import CATEGORY_LABELS, HANYU_DB_PATH, T2S_MAP_PATH, ZH_DICT_ORDER
+from app.guided_learning import get_word_family
 
 NON_WORD_RE = re.compile(r"[^\w\u4e00-\u9fff]+")
 HTML_STRIP_RE = re.compile(r"<[^>]+>")
 STROKE_SEQ_RE = re.compile(r"^[1-5]{1,30}$")
+ASCII_PINYIN_RE = re.compile(r"^[a-zA-Z\s'·\-]+$")
+
+
+def normalize_pinyin_query(text: str) -> str:
+    cleaned = text.replace("ü", "u").replace("Ü", "u").replace("v", "u").replace("V", "u").lower()
+    decomposed = unicodedata.normalize("NFKD", cleaned)
+    stripped = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+    return re.sub(r"[^a-z]+", "", stripped)
 
 
 def seg_cjk_query(text: str) -> str:
@@ -31,12 +41,13 @@ def seg_cjk_query(text: str) -> str:
 
 
 class HanYuDictStore:
-    """Read-only SQLite (B-Tree + T2S + FTS5 + Stroke) query engine for 28 Chinese dictionaries."""
+    """Read-only SQLite (B-Tree + T2S + Pinyin + FTS5 + Stroke) query engine for 28 Chinese dictionaries."""
 
     def __init__(self, db_path: Path = HANYU_DB_PATH, t2s_path: Path = T2S_MAP_PATH) -> None:
         self.db_path = db_path
         self._lock = threading.Lock()
         self._t2s_trans = self._load_t2s(t2s_path)
+        self._has_pinyin_col: bool | None = None
 
     @staticmethod
     def _load_t2s(t2s_path: Path) -> dict[int, str]:
@@ -56,6 +67,12 @@ class HanYuDictStore:
         conn.row_factory = sqlite3.Row
         return conn
 
+    def _supports_pinyin_ascii(self, conn: sqlite3.Connection) -> bool:
+        if self._has_pinyin_col is None:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(entries_zh)").fetchall()}
+            self._has_pinyin_col = "pinyin_ascii" in cols
+        return self._has_pinyin_col
+
     def get_stats(self) -> dict[str, Any]:
         if not self.is_ready():
             return {"ready": False, "entryCount": 0, "charMetaCount": 0, "strokeCount": 0, "dbSizeMB": 0.0}
@@ -72,29 +89,6 @@ class HanYuDictStore:
                     "strokeCount": stroke_count,
                     "dbSizeMB": round(self.db_path.stat().st_size / (1024 * 1024), 2),
                 }
-            finally:
-                conn.close()
-
-    def suggest(self, q: str, limit: int = 10) -> list[dict[str, Any]]:
-        q_clean = q.strip()
-        if not q_clean or not self.is_ready():
-            return []
-        q_simp = self.to_simp(q_clean)
-        with self._lock:
-            conn = self._connect_ro()
-            try:
-                rows = conn.execute(
-                    """
-                    SELECT word, word_simp, MAX(pinyin) AS pinyin
-                    FROM entries_zh
-                    WHERE word_simp >= ? AND word_simp < ?
-                    GROUP BY word_simp
-                    ORDER BY length(word_simp) ASC, word_simp ASC
-                    LIMIT ?
-                    """,
-                    (q_simp, f"{q_simp}\uffff", limit),
-                ).fetchall()
-                return [dict(r) for r in rows]
             finally:
                 conn.close()
 
@@ -123,6 +117,72 @@ class HanYuDictStore:
             finally:
                 conn.close()
 
+    def _suggest_pinyin(self, conn: sqlite3.Connection, q_clean: str, limit: int) -> list[dict[str, Any]]:
+        if not self._supports_pinyin_ascii(conn):
+            return []
+        py_norm = normalize_pinyin_query(q_clean)
+        if len(py_norm) < 2:
+            return []
+        rows = conn.execute(
+            """
+            SELECT word, word_simp, MAX(pinyin) AS pinyin
+            FROM entries_zh
+            WHERE pinyin_ascii >= ? AND pinyin_ascii < ?
+            GROUP BY word_simp
+            ORDER BY CASE WHEN pinyin_ascii = ? THEN 0 ELSE 1 END, length(word_simp) ASC, length(pinyin_ascii) ASC
+            LIMIT ?
+            """,
+            (py_norm, f"{py_norm}\uffff", py_norm, limit),
+        ).fetchall()
+        results = [dict(r) for r in rows]
+        if len(results) < limit:
+            seen = {r["word_simp"] for r in results}
+            mrows = conn.execute(
+                """
+                SELECT char AS word, word_simp, pinyin
+                FROM char_meta
+                WHERE pinyin_ascii >= ? AND pinyin_ascii < ?
+                ORDER BY CASE WHEN pinyin_ascii = ? THEN 0 ELSE 1 END, strokes ASC
+                LIMIT ?
+                """,
+                (py_norm, f"{py_norm}\uffff", py_norm, limit),
+            ).fetchall()
+            for mr in mrows:
+                if mr["word_simp"] not in seen:
+                    seen.add(mr["word_simp"])
+                    results.append(dict(mr))
+                    if len(results) >= limit:
+                        break
+        return results[:limit]
+
+    def suggest(self, q: str, limit: int = 10) -> list[dict[str, Any]]:
+        q_clean = q.strip()
+        if not q_clean or not self.is_ready():
+            return []
+        with self._lock:
+            conn = self._connect_ro()
+            try:
+                if ASCII_PINYIN_RE.match(q_clean):
+                    py_hits = self._suggest_pinyin(conn, q_clean, limit)
+                    if py_hits:
+                        return py_hits
+
+                q_simp = self.to_simp(q_clean)
+                rows = conn.execute(
+                    """
+                    SELECT word, word_simp, MAX(pinyin) AS pinyin
+                    FROM entries_zh
+                    WHERE word_simp >= ? AND word_simp < ?
+                    GROUP BY word_simp
+                    ORDER BY length(word_simp) ASC, word_simp ASC
+                    LIMIT ?
+                    """,
+                    (q_simp, f"{q_simp}\uffff", limit),
+                ).fetchall()
+                return [dict(r) for r in rows]
+            finally:
+                conn.close()
+
     def search(
         self,
         raw_query: str,
@@ -137,6 +197,8 @@ class HanYuDictStore:
                 "query": "",
                 "querySimp": "",
                 "charMeta": None,
+                "wordFamily": None,
+                "pinyinMatches": [],
                 "groups": [],
                 "prefixMatches": [],
                 "containsMatches": [],
@@ -148,6 +210,8 @@ class HanYuDictStore:
                 "query": q,
                 "querySimp": "",
                 "charMeta": None,
+                "wordFamily": None,
+                "pinyinMatches": [],
                 "groups": [],
                 "prefixMatches": [],
                 "containsMatches": [],
@@ -211,11 +275,29 @@ class HanYuDictStore:
                         "query": q,
                         "querySimp": q_simp,
                         "charMeta": char_meta,
+                        "wordFamily": get_word_family(q, q_simp),
+                        "pinyinMatches": [],
                         "groups": [],
                         "prefixMatches": [],
                         "containsMatches": [],
                         "fulltextMatches": ft_matches,
                     }
+
+                pinyin_matches: list[dict[str, Any]] = []
+                effective_q = q
+                effective_simp = q_simp
+                if ASCII_PINYIN_RE.match(q):
+                    pinyin_matches = self._suggest_pinyin(conn, q, 24)
+                    if pinyin_matches:
+                        effective_q = pinyin_matches[0]["word"]
+                        effective_simp = pinyin_matches[0]["word_simp"]
+                        if len(effective_q) == 1:
+                            m = conn.execute(
+                                "SELECT * FROM char_meta WHERE char = ? OR word_simp = ? LIMIT 1",
+                                (effective_q, effective_simp),
+                            ).fetchone()
+                            if m:
+                                char_meta = dict(m)
 
                 cat_clause = "AND category = ?" if category in CATEGORY_LABELS else ""
                 cat_params = (category,) if category in CATEGORY_LABELS else ()
@@ -229,14 +311,13 @@ class HanYuDictStore:
                         WHERE word_simp = ? {cat_clause}
                         LIMIT 80
                         """,
-                        (q_simp, *cat_params),
+                        (effective_simp, *cat_params),
                     ).fetchall()
                 ]
-                # Prefer entries matching exact user input character form first within same dict
                 exact_rows.sort(
                     key=lambda r: (
                         rank_map.get(r["dict_source"], 999),
-                        0 if r["word"] == q else 1,
+                        0 if r["word"] == effective_q else 1,
                         r["id"],
                     )
                 )
@@ -265,14 +346,14 @@ class HanYuDictStore:
                         ORDER BY length(word_simp) ASC, word_simp ASC
                         LIMIT ?
                         """,
-                        (q_simp, f"{q_simp}\uffff", *cat_params, 24),
+                        (effective_simp, f"{effective_simp}\uffff", *cat_params, 24),
                     ).fetchall()
-                    if r["word_simp"] != q_simp
+                    if r["word_simp"] != effective_simp
                 ]
 
                 contains_matches: list[dict[str, Any]] = []
-                if len(q_simp) <= 3:
-                    head_q = seg_cjk_query(q_simp)
+                if len(effective_simp) <= 3 and not ASCII_PINYIN_RE.match(effective_simp):
+                    head_q = seg_cjk_query(effective_simp)
                     if head_q:
                         c_rows = conn.execute(
                             f"""
@@ -286,16 +367,20 @@ class HanYuDictStore:
                             """,
                             (head_q, *cat_params),
                         ).fetchall()
-                        seen_simp = {q_simp, *(p["word_simp"] for p in prefix_matches)}
+                        seen_simp = {effective_simp, *(p["word_simp"] for p in prefix_matches)}
                         contains_matches = [
                             dict(r) for r in c_rows if r["word_simp"] not in seen_simp
                         ]
 
                 return {
                     "ready": True,
-                    "query": q,
-                    "querySimp": q_simp,
+                    "query": effective_q,
+                    "rawQuery": q,
+                    "resolvedFromPinyin": bool(pinyin_matches and effective_q != q),
+                    "querySimp": effective_simp,
                     "charMeta": char_meta,
+                    "wordFamily": get_word_family(effective_q, effective_simp),
+                    "pinyinMatches": pinyin_matches,
                     "groups": groups,
                     "prefixMatches": prefix_matches,
                     "containsMatches": contains_matches,

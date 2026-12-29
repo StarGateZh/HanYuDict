@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import threading
 import time
+from collections import deque
 from urllib.parse import quote, unquote
 
 from fastapi import Request, Response
@@ -12,9 +14,51 @@ from app.config import APP_PASSWORD, SESSION_SECRET
 COOKIE_NAME = "hanyudict_session"
 SESSION_TTL_SECONDS = 60 * 60 * 24 * 14  # 14 days
 
+_RATE_LOCK = threading.Lock()
+_FAILED_ATTEMPTS: dict[str, deque[float]] = {}
+_AUTH_WINDOW_SECONDS = 60.0
+_AUTH_MAX_FAILS = 8
+
 
 def is_auth_enabled() -> bool:
     return len(APP_PASSWORD) > 0
+
+
+def client_ip_from_request(request: Request) -> str:
+    xff = (request.headers.get("x-forwarded-for") or "").strip()
+    if xff:
+        return xff.split(",")[0].strip()
+    if request.client and request.client.host:
+        return request.client.host
+    return "unknown"
+
+
+def is_rate_limited(ip: str) -> bool:
+    now = time.monotonic()
+    with _RATE_LOCK:
+        dq = _FAILED_ATTEMPTS.get(ip)
+        if not dq:
+            return False
+        while dq and now - dq[0] > _AUTH_WINDOW_SECONDS:
+            dq.popleft()
+        if not dq:
+            _FAILED_ATTEMPTS.pop(ip, None)
+            return False
+        return len(dq) >= _AUTH_MAX_FAILS
+
+
+def record_failed_attempt(ip: str) -> None:
+    now = time.monotonic()
+    with _RATE_LOCK:
+        dq = _FAILED_ATTEMPTS.setdefault(ip, deque())
+        while dq and now - dq[0] > _AUTH_WINDOW_SECONDS:
+            dq.popleft()
+        dq.append(now)
+
+
+def clear_failed_attempts(ip: str) -> None:
+    with _RATE_LOCK:
+        _FAILED_ATTEMPTS.pop(ip, None)
 
 
 def verify_password(candidate: str) -> bool:

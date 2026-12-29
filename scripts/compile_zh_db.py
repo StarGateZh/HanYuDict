@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile sharded .jsonl.gz seeds into a read-only SQLite database with B-Tree, T2S, Stroke & FTS5 indexes."""
+"""Compile sharded .jsonl.gz seeds into a read-only SQLite database with B-Tree, T2S, Pinyin, Stroke & FTS5 indexes."""
 
 from __future__ import annotations
 
@@ -7,13 +7,27 @@ import argparse
 import gzip
 import json
 import re
-import time
 import sqlite3
+import time
+import unicodedata
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 HTML_STRIP_RE = re.compile(r"<[^>]+>")
 NON_WORD_RE = re.compile(r"[^\w\u4e00-\u9fff]+")
+PINYIN_SPLIT_RE = re.compile(r"[,，、/;；|]")
+NON_ASCII_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+
+
+def normalize_pinyin_ascii(pinyin: str) -> str:
+    """Convert tone-marked Mandarin pinyin into lowercase tone-free ASCII (e.g. 'làn shāng' -> 'lanshang')."""
+    if not pinyin:
+        return ""
+    first = PINYIN_SPLIT_RE.split(pinyin.strip())[0]
+    cleaned = first.replace("ü", "u").replace("Ü", "u").replace("v", "u").replace("V", "u").lower()
+    decomposed = unicodedata.normalize("NFKD", cleaned)
+    stripped = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+    return NON_ASCII_ALNUM_RE.sub("", stripped)
 
 
 def seg_cjk_ngrams(text: str) -> str:
@@ -60,6 +74,7 @@ def compile_database(seed_dir: Path, out_db: Path, t2s_path: Path) -> None:
           word TEXT NOT NULL,
           word_simp TEXT NOT NULL,
           pinyin TEXT NOT NULL DEFAULT '',
+          pinyin_ascii TEXT NOT NULL DEFAULT '',
           dict_source TEXT NOT NULL,
           category TEXT NOT NULL,
           definition TEXT NOT NULL
@@ -69,6 +84,7 @@ def compile_database(seed_dir: Path, out_db: Path, t2s_path: Path) -> None:
           char TEXT PRIMARY KEY,
           word_simp TEXT NOT NULL,
           pinyin TEXT NOT NULL DEFAULT '',
+          pinyin_ascii TEXT NOT NULL DEFAULT '',
           zhuyin TEXT NOT NULL DEFAULT '',
           strokes INTEGER NOT NULL DEFAULT 0,
           radical TEXT NOT NULL DEFAULT '',
@@ -101,7 +117,7 @@ def compile_database(seed_dir: Path, out_db: Path, t2s_path: Path) -> None:
         """
     )
 
-    batch_e: list[tuple[str, str, str, str, str, str]] = []
+    batch_e: list[tuple[str, str, str, str, str, str, str]] = []
     batch_hf: list[tuple[int, str]] = []
     batch_bf: list[tuple[int, str]] = []
     rowid = 0
@@ -116,11 +132,14 @@ def compile_database(seed_dir: Path, out_db: Path, t2s_path: Path) -> None:
                 w = obj["word"]
                 w_lower = w.lower()
                 ws = w_lower.translate(t2s_trans)
+                py = obj.get("pinyin", "")
+                py_ascii = normalize_pinyin_ascii(py)
                 d = obj["definition"]
                 batch_e.append((
                     w,
                     ws,
-                    obj.get("pinyin", ""),
+                    py,
+                    py_ascii,
                     obj["dict_source"],
                     obj.get("category", "base"),
                     d,
@@ -132,7 +151,7 @@ def compile_database(seed_dir: Path, out_db: Path, t2s_path: Path) -> None:
 
                 if len(batch_e) >= 20000:
                     conn.executemany(
-                        "INSERT INTO entries_zh (word, word_simp, pinyin, dict_source, category, definition) VALUES (?, ?, ?, ?, ?, ?)",
+                        "INSERT INTO entries_zh (word, word_simp, pinyin, pinyin_ascii, dict_source, category, definition) VALUES (?, ?, ?, ?, ?, ?, ?)",
                         batch_e,
                     )
                     conn.executemany("INSERT INTO zh_head_fts (rowid, head_tokens) VALUES (?, ?)", batch_hf)
@@ -143,7 +162,7 @@ def compile_database(seed_dir: Path, out_db: Path, t2s_path: Path) -> None:
 
     if batch_e:
         conn.executemany(
-            "INSERT INTO entries_zh (word, word_simp, pinyin, dict_source, category, definition) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO entries_zh (word, word_simp, pinyin, pinyin_ascii, dict_source, category, definition) VALUES (?, ?, ?, ?, ?, ?, ?)",
             batch_e,
         )
         conn.executemany("INSERT INTO zh_head_fts (rowid, head_tokens) VALUES (?, ?)", batch_hf)
@@ -158,10 +177,12 @@ def compile_database(seed_dir: Path, out_db: Path, t2s_path: Path) -> None:
                     continue
                 m = json.loads(line)
                 ch = m["char"]
+                py = m.get("pinyin", "")
                 metas.append((
                     ch,
                     ch.translate(t2s_trans),
-                    m.get("pinyin", ""),
+                    py,
+                    normalize_pinyin_ascii(py),
                     m.get("zhuyin", ""),
                     int(m.get("strokes") or 0),
                     m.get("radical", ""),
@@ -171,8 +192,8 @@ def compile_database(seed_dir: Path, out_db: Path, t2s_path: Path) -> None:
                     m.get("zhengma", ""),
                 ))
         conn.executemany(
-            "INSERT OR REPLACE INTO char_meta (char, word_simp, pinyin, zhuyin, strokes, radical, stroke_seq, unicode_hex, gbk_hex, zhengma) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO char_meta (char, word_simp, pinyin, pinyin_ascii, zhuyin, strokes, radical, stroke_seq, unicode_hex, gbk_hex, zhengma) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             metas,
         )
 
@@ -194,7 +215,9 @@ def compile_database(seed_dir: Path, out_db: Path, t2s_path: Path) -> None:
         """
         CREATE INDEX idx_zh_word ON entries_zh (word);
         CREATE INDEX idx_zh_simp ON entries_zh (word_simp);
+        CREATE INDEX idx_zh_pinyin_ascii ON entries_zh (pinyin_ascii, word_simp) WHERE pinyin_ascii <> '';
         CREATE INDEX idx_char_meta_simp ON char_meta (word_simp);
+        CREATE INDEX idx_char_meta_pinyin ON char_meta (pinyin_ascii) WHERE pinyin_ascii <> '';
         CREATE INDEX idx_stroke_seq ON stroke_index (stroke_seq, stroke_count, char);
         PRAGMA optimize;
         """

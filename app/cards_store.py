@@ -34,14 +34,33 @@ class HanCardsStore:
 
             conn = None
             try:
-                try:
-                    conn = self._pg_pool.get_nowait()
-                    if conn.closed:
-                        conn = None
-                except queue.Empty:
-                    conn = None
+                while conn is None:
+                    try:
+                        cand = self._pg_pool.get_nowait()
+                        if cand is not None and not cand.closed:
+                            try:
+                                cand.execute("SELECT 1")
+                                cand.rollback()
+                                conn = cand
+                            except Exception:
+                                try:
+                                    cand.close()
+                                except Exception:
+                                    pass
+                    except queue.Empty:
+                        break
                 if conn is None:
-                    conn = psycopg.connect(DATABASE_URL, connect_timeout=10, row_factory=dict_row)
+                    last_exc: Exception | None = None
+                    for attempt in range(2):
+                        try:
+                            conn = psycopg.connect(DATABASE_URL, connect_timeout=12, row_factory=dict_row)
+                            break
+                        except Exception as exc:
+                            last_exc = exc
+                            if attempt == 0:
+                                time.sleep(0.8)
+                    if conn is None and last_exc is not None:
+                        raise last_exc
                 yield conn
                 try:
                     if not conn.closed:
@@ -582,4 +601,4 @@ class HanCardsStore:
                 """,
                 ("starter_hancards_seeded", "1"),
             )
-        return {"inserted": inserted, "updated": updated, "total": inserted + updated}
+        return {"inserted": inserted, "updated": updated, "imported": inserted + updated, "total": inserted + updated}
