@@ -1,0 +1,10 @@
+# Raw Lingoes dictionaries and local generated SQLite / build artifacts
+Dict/
+data/*.db
+data/*.db-shm
+data/*.db-wal
+.venv/
+__pycache__/
+*.pyc
+.env
+.DS_Store
