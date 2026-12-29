@@ -119,7 +119,13 @@ def create_api_router(dict_store: HanYuDictStore, cards_store: HanCardsStore) ->
     ) -> dict[str, Any]:
         data = dict_store.search(q, category=category, mode=mode, limit=limit)
         resolved_term = str(data.get("query") or q)
-        data["existingCard"] = cards_store.find_card_by_term(resolved_term) if resolved_term.strip() else None
+        if resolved_term.strip():
+            try:
+                data["existingCard"] = cards_store.find_card_by_term(resolved_term)
+            except Exception:
+                data["existingCard"] = None
+        else:
+            data["existingCard"] = None
         return data
 
     @router.get("/zh/suggest")

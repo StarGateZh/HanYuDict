@@ -123,29 +123,56 @@ class HanYuDictStore:
         py_norm = normalize_pinyin_query(q_clean)
         if len(py_norm) < 2:
             return []
-        rows = conn.execute(
+        exact_rows = conn.execute(
             """
             SELECT word, word_simp, MAX(pinyin) AS pinyin
             FROM entries_zh
-            WHERE pinyin_ascii >= ? AND pinyin_ascii < ?
+            WHERE pinyin_ascii <> '' AND pinyin_ascii = ?
             GROUP BY word_simp
-            ORDER BY CASE WHEN pinyin_ascii = ? THEN 0 ELSE 1 END, length(word_simp) ASC, length(pinyin_ascii) ASC
+            ORDER BY length(word_simp) ASC
             LIMIT ?
             """,
-            (py_norm, f"{py_norm}\uffff", py_norm, limit),
+            (py_norm, max(limit, 24)),
         ).fetchall()
-        results = [dict(r) for r in rows]
+        results: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for r in exact_rows:
+            ws = r["word_simp"]
+            if ws not in seen:
+                seen.add(ws)
+                results.append(dict(r))
+
         if len(results) < limit:
-            seen = {r["word_simp"] for r in results}
+            prefix_rows = conn.execute(
+                """
+                SELECT word, word_simp, pinyin
+                FROM entries_zh
+                WHERE pinyin_ascii <> '' AND pinyin_ascii > ? AND pinyin_ascii < ?
+                ORDER BY pinyin_ascii ASC
+                LIMIT ?
+                """,
+                (py_norm, f"{py_norm}\uffff", max(limit * 10, 120)),
+            ).fetchall()
+            deduped_prefix: list[dict[str, Any]] = []
+            for r in prefix_rows:
+                ws = r["word_simp"]
+                if ws in seen:
+                    continue
+                seen.add(ws)
+                deduped_prefix.append({"word": r["word"], "word_simp": ws, "pinyin": r["pinyin"]})
+            deduped_prefix.sort(key=lambda item: (len(item["word_simp"]), len(item["pinyin"])))
+            results.extend(deduped_prefix[: max(0, limit - len(results))])
+
+        if len(results) < limit:
             mrows = conn.execute(
                 """
                 SELECT char AS word, word_simp, pinyin
                 FROM char_meta
-                WHERE pinyin_ascii >= ? AND pinyin_ascii < ?
+                WHERE pinyin_ascii <> '' AND pinyin_ascii >= ? AND pinyin_ascii < ?
                 ORDER BY CASE WHEN pinyin_ascii = ? THEN 0 ELSE 1 END, strokes ASC
                 LIMIT ?
                 """,
-                (py_norm, f"{py_norm}\uffff", py_norm, limit),
+                (py_norm, f"{py_norm}\uffff", py_norm, limit * 2),
             ).fetchall()
             for mr in mrows:
                 if mr["word_simp"] not in seen:

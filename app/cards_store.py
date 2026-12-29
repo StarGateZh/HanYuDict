@@ -24,10 +24,16 @@ class HanCardsStore:
         self.p = "%s" if self.is_postgres else "?"
         self._pg_pool: queue.LifoQueue[Any] = queue.LifoQueue(maxsize=4)
         self._sqlite_lock = threading.Lock()
+        self._schema_lock = threading.Lock()
+        self._schema_ready = False
         self.init_error: str | None = None
 
     @contextmanager
-    def connection(self) -> Iterator[Any]:
+    def connection(self, *, _init_step: bool = False) -> Iterator[Any]:
+        if not _init_step and not self._schema_ready:
+            self.ensure_schema_and_seed(max_attempts=2)
+            if not self._schema_ready and self.init_error:
+                raise RuntimeError(self.init_error)
         if self.is_postgres:
             import psycopg
             from psycopg.rows import dict_row
@@ -98,20 +104,26 @@ class HanCardsStore:
                 finally:
                     conn.close()
 
-    def ensure_schema_and_seed(self) -> None:
-        for attempt in range(4):
-            try:
-                self._create_tables()
-                self._seed_starter_cards_once()
-                self.init_error = None
+    def ensure_schema_and_seed(self, max_attempts: int = 4) -> None:
+        if self._schema_ready:
+            return
+        with self._schema_lock:
+            if self._schema_ready:
                 return
-            except Exception as exc:
-                self.init_error = str(exc)
-                if attempt < 3:
-                    time.sleep(2)
+            for attempt in range(max_attempts):
+                try:
+                    self._create_tables()
+                    self._seed_starter_cards_once()
+                    self.init_error = None
+                    self._schema_ready = True
+                    return
+                except Exception as exc:
+                    self.init_error = str(exc)
+                    if attempt < max_attempts - 1:
+                        time.sleep(1.5)
 
     def _create_tables(self) -> None:
-        with self.connection() as conn:
+        with self.connection(_init_step=True) as conn:
             if self.is_postgres:
                 with conn.cursor() as cur:
                     cur.execute(
@@ -170,7 +182,7 @@ class HanCardsStore:
         starter_path = DATA_DIR / "starter_hancards.json"
         if not starter_path.exists():
             return
-        with self.connection() as conn:
+        with self.connection(_init_step=True) as conn:
             cur = conn.cursor()
             cur.execute(f"SELECT value FROM app_meta WHERE key = {self.p}", ("starter_hancards_seeded",))
             if cur.fetchone() is not None:

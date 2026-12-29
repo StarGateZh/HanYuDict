@@ -71,11 +71,13 @@ def create_app() -> FastAPI:
         return response
 
     application.include_router(create_api_router(dict_store, cards_store))
-    application.mount("/", StaticFiles(directory=str(PUBLIC_DIR), html=True), name="static")
+    if PUBLIC_DIR.is_dir():
+        application.mount("/", StaticFiles(directory=str(PUBLIC_DIR), html=True), name="static")
     return application
 
 
 app = create_app()
+application = app
 
 if __name__ == "__main__":
     uvicorn.run("main:app", host=HOST, port=PORT)
