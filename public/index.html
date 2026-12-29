@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#b91c1c">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="汉语辞典">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <title>HanYuDict · 汉语字典深度研习站（28部辞书 · 124万词条）</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand" role="button" tabindex="0" id="brandHomeBtn" title="返回首页">
+          <span class="brand-seal">漢</span>
+          <span class="brand-text">汉语研习 <small>28部辞书</small></span>
+        </div>
+
+        <nav class="nav-tabs" aria-label="主功能切换">
+          <button class="nav-tab active" data-view="dict" id="tabBtnDict">字词研读</button>
+          <button class="nav-tab" data-view="stroke" id="tabBtnStroke">五笔画查字</button>
+          <button class="nav-tab" data-view="topics" id="tabBtnTopics">专题探索</button>
+          <button class="nav-tab" data-view="cards" id="tabBtnCards">
+            研习卡片
+            <span class="badge hidden" id="dueBadge">0</span>
+          </button>
+        </nav>
+
+        <div class="topbar-actions">
+          <button class="icon-btn" id="themeToggleBtn" title="切换浅色 / 深色护眼主题" aria-label="切换主题">◐</button>
+          <button class="icon-btn" id="settingsBtn" title="系统状态与导出备份" aria-label="设置与备份">⚙</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-wrap">
+      <!-- View 1: Deep Chinese Lookup -->
+      <section id="view-dict" class="view active">
+        <div class="search-card">
+          <form id="dictSearchForm" class="search-box-wrap" autocomplete="off">
+            <span class="search-icon">文</span>
+            <input
+              id="dictSearchInput"
+              class="search-input"
+              type="search"
+              placeholder="输入汉字、词语、成语、简繁体或典故关键词..."
+              aria-label="汉语查词输入"
+            >
+            <button type="button" id="dictClearBtn" class="clear-btn hidden" aria-label="清空">✕</button>
+            <button type="submit" class="search-submit">查字词</button>
+          </form>
+          <div id="dictSuggestList" class="suggest-dropdown hidden" role="listbox"></div>
+        </div>
+
+        <div class="search-controls-row">
+          <div class="cat-pills" id="catFilterBar" role="group" aria-label="辞书分类筛选">
+            <button type="button" class="cat-pill active" data-cat="">全部 28 本</button>
+            <button type="button" class="cat-pill" data-cat="base">字词基础</button>
+            <button type="button" class="cat-pill" data-cat="etymology">字源古文字</button>
+            <button type="button" class="cat-pill" data-cat="idiom">成语典故</button>
+            <button type="button" class="cat-pill" data-cat="history">文史百科</button>
+          </div>
+
+          <div class="mode-switch" role="group" aria-label="检索模式">
+            <button type="button" class="mode-btn active" data-mode="dict" id="modeDictBtn">词头简繁互搜</button>
+            <button type="button" class="mode-btn" data-mode="fulltext" id="modeFulltextBtn">全文出处检索</button>
+          </div>
+        </div>
+
+        <div id="dictEmptyState" class="empty-hero">
+          <p class="hero-title">一字通古今 · 简繁同源查</p>
+          <p class="hero-sub">汇聚《汉语大词典》《现代汉语》《超级新华》《汉字基因》《说文》《康熙》《高级成语》《历代职官》等 28 部辞书共 124 万词条；输入简体或繁体均可穿透古今。</p>
+          <div class="sample-chips" id="dictSampleChips">
+            <button type="button" class="chip" data-q="秉">秉 (字源+笔顺)</button>
+            <button type="button" class="chip" data-q="龙">龙 / 龍 (简繁同查)</button>
+            <button type="button" class="chip" data-q="理">理 (说文治玉)</button>
+            <button type="button" class="chip" data-q="画龙点睛">画龙点睛</button>
+            <button type="button" class="chip" data-q="尚书">尚书 (职官)</button>
+            <button type="button" class="chip" data-q="滥觞">滥觞</button>
+          </div>
+        </div>
+
+        <div id="dictResultArea" class="hidden"></div>
+      </section>
+
+      <!-- View 2: Interactive 5-Stroke Picker -->
+      <section id="view-stroke" class="view hidden">
+        <div class="stroke-panel">
+          <div class="stroke-header">
+            <div>
+              <h2>五笔画交互检字</h2>
+              <p class="muted">遇到不认识的生僻字或古籍字？按书写笔顺依次点击前几笔即可快速反查。</p>
+            </div>
+            <div class="stroke-seq-display">
+              <span class="seq-label">当前笔顺：</span>
+              <span id="strokeSeqVisual" class="seq-visual">请点击下方笔画</span>
+              <span id="strokeSeqDigits" class="seq-digits"></span>
+            </div>
+          </div>
+
+          <div class="stroke-pad">
+            <button type="button" class="stroke-key" data-stroke="1"><strong>一</strong><small>横 / 提 (1)</small></button>
+            <button type="button" class="stroke-key" data-stroke="2"><strong>丨</strong><small>竖 (2)</small></button>
+            <button type="button" class="stroke-key" data-stroke="3"><strong>丿</strong><small>撇 (3)</small></button>
+            <button type="button" class="stroke-key" data-stroke="4"><strong>丶</strong><small>点 / 捺 (4)</small></button>
+            <button type="button" class="stroke-key" data-stroke="5"><strong>乙</strong><small>折 / 钩 (5)</small></button>
+          </div>
+
+          <div class="stroke-tools">
+            <button type="button" class="ghost-btn" id="strokeBackBtn">⌫ 退一笔</button>
+            <button type="button" class="ghost-btn" id="strokeClearBtn">✕ 清空重选</button>
+            <button type="button" class="tiny-btn" id="strokeDemoBtn">试试“秉” (31511234)</button>
+          </div>
+        </div>
+
+        <div id="strokeResultArea" class="stroke-results">
+          <div class="dict-panel muted">点击上面任意笔画（如 撇 3 → 横 1 → 折 5），立即联想匹配汉字。</div>
+        </div>
+      </section>
+
+      <!-- View 3: Thematic Exploration -->
+      <section id="view-topics" class="view hidden">
+        <div class="topics-grid">
+          <article class="topic-card">
+            <span class="topic-tag">字源与汉字基因</span>
+            <h3>甲骨造字与同源字家族</h3>
+            <p>直达《汉字基因字典》《说文解字》《康熙字典》《古汉语常用字》，从造字本义推演一串同声旁汉字。</p>
+            <div class="topic-chips">
+              <button type="button" class="chip" data-jump-dict="甫" data-cat="etymology">甫 (家族字)</button>
+              <button type="button" class="chip" data-jump-dict="鼎" data-cat="etymology">鼎</button>
+              <button type="button" class="chip" data-jump-dict="禮" data-cat="etymology">禮 / 礼</button>
+              <button type="button" class="chip" data-jump-dict="之" data-cat="etymology">之 (古文虚词)</button>
+            </div>
+          </article>
+
+          <article class="topic-card">
+            <span class="topic-tag">成语典故与歇后语</span>
+            <h3>出处考证与近反义词网</h3>
+            <p>收录 4.9 万《高级汉语成语》+ 近反义词库 + 歇后语 + 诗词典故，支持按单字反查包含该字的全部成语。</p>
+            <div class="topic-chips">
+              <button type="button" class="chip" data-jump-dict="推敲" data-cat="idiom">推敲</button>
+              <button type="button" class="chip" data-jump-dict="墨守" data-cat="idiom">墨守</button>
+              <button type="button" class="chip" data-jump-dict="一瓢欢" data-cat="idiom">一瓢欢 (诗词典故)</button>
+              <button type="button" class="chip" data-jump-dict="龙" data-cat="idiom">含“龙”成语</button>
+            </div>
+          </article>
+
+          <article class="topic-card">
+            <span class="topic-tag">文史、职官与地理</span>
+            <h3>读古籍文史随手查工具箱</h3>
+            <p>整合《历代职官》《中国文化史》《古代/近代史》《地名由来》《中国名胜》《本草纲目》7 部专典。</p>
+            <div class="topic-chips">
+              <button type="button" class="chip" data-jump-dict="三公曹" data-cat="history">三公曹 (职官)</button>
+              <button type="button" class="chip" data-jump-dict="丁村文化" data-cat="history">丁村文化</button>
+              <button type="button" class="chip" data-jump-dict="万源市" data-cat="history">万源市 (地名)</button>
+              <button type="button" class="chip" data-jump-dict="神曲" data-cat="history">神曲 (本草)</button>
+            </div>
+          </article>
+
+          <article class="topic-card">
+            <span class="topic-tag">FTS5 全文检索</span>
+            <h3>跨 124 万词条搜作者 / 篇目 / 引语</h3>
+            <p>依托 SQLite FTS5 三元组与分词索引，直接用古籍篇名、诗句或作者名反查出自哪条辞书条目。</p>
+            <div class="topic-chips">
+              <button type="button" class="chip" data-jump-ft="赤壁赋">赤壁赋</button>
+              <button type="button" class="chip" data-jump-ft="桃花源">桃花源</button>
+              <button type="button" class="chip" data-jump-ft="韩愈">韩愈</button>
+              <button type="button" class="chip" data-jump-ft="司马迁">司马迁</button>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- View 4: Chinese Study MicroCards -->
+      <section id="view-cards" class="view hidden">
+        <div class="cards-toolbar">
+          <div class="seg-control">
+            <button type="button" class="seg-btn active" data-sub="review" id="subReviewBtn">
+              翻转复习 <span id="subDueCount"></span>
+            </button>
+            <button type="button" class="seg-btn" data-sub="list" id="subListBtn">
+              全部卡片
+            </button>
+          </div>
+          <div class="toolbar-right-btns">
+            <button type="button" class="ghost-btn" id="batchImportBtn">⚡ 批量速记制卡</button>
+            <button type="button" class="primary-btn" id="newCardBtn">+ 新建研习卡</button>
+          </div>
+        </div>
+
+        <div id="cardsReviewPane">
+          <div class="filter-bar" id="reviewTagBar"></div>
+          <div id="reviewStage"></div>
+        </div>
+
+        <div id="cardsListPane" class="hidden">
+          <div class="summary-bar" id="cardsSummaryBar">
+            <div class="summary-stats" id="cardsSummaryStats">加载中...</div>
+            <button type="button" class="tiny-btn" id="toggleBulkModeBtn">☑ 批量整理</button>
+          </div>
+
+          <div class="bulk-bar hidden" id="bulkActionBar">
+            <span id="bulkSelectedCount">已选 0 张</span>
+            <div class="bulk-btns">
+              <button type="button" class="tiny-btn" id="bulkSelectAllBtn">全选当前</button>
+              <button type="button" class="tiny-btn" id="bulkTagBtn">+ 加标签</button>
+              <button type="button" class="tiny-btn" id="bulkResetDueBtn">↺ 设为今日复习</button>
+              <button type="button" class="tiny-btn del" id="bulkDeleteBtn">删除所选</button>
+            </div>
+          </div>
+
+          <div class="list-filters">
+            <input id="cardSearchInput" class="mini-input" type="search" placeholder="筛选字词、本义、今义、记忆提示或标签...">
+            <select id="cardStatusSelect" class="mini-select" aria-label="复习状态筛选">
+              <option value="all">全部状态</option>
+              <option value="due">今日待复习</option>
+              <option value="mastered">已掌握 (间隔≥6天)</option>
+            </select>
+            <select id="cardTagSelect" class="mini-select" aria-label="标签筛选">
+              <option value="">全部标签</option>
+            </select>
+          </div>
+          <div id="cardsGrid" class="cards-grid"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Create / Edit HanCard Modal -->
+  <div id="cardModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cardModalTitle">
+    <div class="modal-panel">
+      <div class="modal-head">
+        <h2 id="cardModalTitle">制作为汉语研习卡 · 本义 → 今义</h2>
+        <button type="button" class="icon-btn" id="closeCardModalBtn" aria-label="关闭">✕</button>
+      </div>
+      <form id="cardForm" class="modal-body">
+        <input type="hidden" id="cardEditId">
+
+        <div id="cardDictRefBox" class="dict-ref-box hidden">
+          <div class="dict-ref-head">
+            <span>当前辞书释义速览</span>
+            <div class="dict-ref-actions">
+              <button type="button" class="tiny-btn" id="fillOriginFromRefBtn">填入「本义/出处」</button>
+              <button type="button" class="tiny-btn hidden" id="fillExFromRefBtn">填入「例句」</button>
+            </div>
+          </div>
+          <p id="cardDictRefText" class="dict-ref-text"></p>
+        </div>
+
+        <div class="form-row-2">
+          <label class="field">
+            <span>字词 / 成语 *</span>
+            <input id="cardTermInput" type="text" required placeholder="例如：切磋">
+          </label>
+          <label class="field">
+            <span>读音 / 反切（留空自动查辞书补全）</span>
+            <input id="cardReadingInput" type="text" placeholder="例如：qiē cuō">
+          </label>
+        </div>
+
+        <label class="field">
+          <span>造字本义 / 历史出处 *</span>
+          <input id="cardOriginInput" type="text" required placeholder="例如：古代打磨骨器、象牙（切）与玉石（磋）的工艺">
+        </label>
+
+        <label class="field">
+          <span>现代义 / 辨析要点 *</span>
+          <input id="cardModernInput" type="text" required placeholder="例如：互相讨论、共同钻研技艺或学问">
+        </label>
+
+        <label class="field">
+          <span>记忆提示 / 联想</span>
+          <textarea id="cardMnemonicInput" rows="2" placeholder="例如：像玉匠拿刻刀雕琢又用砂石抛光，互相打磨才成精品"></textarea>
+        </label>
+
+        <label class="field">
+          <span>古籍或现代例句（可选）</span>
+          <input id="cardExampleInput" type="text" placeholder="例如：《诗经·卫风·淇奥》：如切如磋，如琢如磨。">
+        </label>
+
+        <div class="field">
+          <span>分类标签（逗号分隔）</span>
+          <input id="cardTagsInput" type="text" placeholder="例如：字源, 成语">
+          <div class="quick-tags" id="quickTagsWrap">
+            <button type="button" class="qtag" data-tag="字源">字源</button>
+            <button type="button" class="qtag" data-tag="古汉语">古汉语</button>
+            <button type="button" class="qtag" data-tag="成语">成语</button>
+            <button type="button" class="qtag" data-tag="文史">文史</button>
+            <button type="button" class="qtag" data-tag="生僻字">生僻字</button>
+          </div>
+        </div>
+
+        <div class="modal-foot">
+          <button type="button" class="ghost-btn" id="cancelCardBtn">取消</button>
+          <button type="submit" class="primary-btn" id="saveCardBtn">保存研习卡</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Smart Batch Modal -->
+  <div id="batchModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="batchModalTitle">
+    <div class="modal-panel wide">
+      <div class="modal-head">
+        <h2 id="batchModalTitle">⚡ 批量速记制卡（笔记 / Markdown 表格直接粘贴）</h2>
+        <button type="button" class="icon-btn" id="closeBatchModalBtn" aria-label="关闭">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="batch-guide">
+          <strong>支持直接粘贴常见笔记格式（自动从辞书补全拼音）：</strong>
+          <ul>
+            <li><code>推敲 | 贾岛推门还是敲门 | 反复斟酌字句方案 | 半夜站在庙门前比划 | 成语</code></li>
+            <li><code>滥觞 / 本义：江源只浮起酒杯 → 今义：事物或流派的开端 | 荀子出处</code></li>
+            <li>支持直接粘贴整张 Markdown 表格或 Excel 多行文本。</li>
+          </ul>
+        </div>
+
+        <label class="field">
+          <span>粘贴文本（每行一张卡片）</span>
+          <textarea id="batchPasteInput" rows="6" placeholder="示例：
+滥觞 | 江源小水仅浮酒杯 | 学派或事物的开端 | 小水流起大江 | 古汉语
+理 / 本义：顺玉纹治玉 → 今义：条理与原理"></textarea>
+        </label>
+
+        <div class="form-row-2">
+          <label class="field">
+            <span>统一追加标签（可选）</span>
+            <input id="batchDefaultTagsInput" type="text" placeholder="例如：阅读摘录, 成语">
+          </label>
+          <label class="field">
+            <span>遇到已有字词</span>
+            <select id="batchDuplicateSelect" class="mini-select">
+              <option value="skip">跳过旧卡（不覆盖）</option>
+              <option value="merge">更新文案（保留复习进度）</option>
+            </select>
+          </label>
+        </div>
+
+        <div id="batchPreviewWrap" class="batch-preview hidden">
+          <div class="batch-preview-head" id="batchPreviewCount"></div>
+          <div class="batch-preview-list" id="batchPreviewList"></div>
+        </div>
+
+        <div class="modal-foot">
+          <button type="button" class="ghost-btn" id="cancelBatchBtn">取消</button>
+          <button type="button" class="primary-btn" id="submitBatchBtn" disabled>导入 0 张研习卡</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings & Backup Modal -->
+  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <div class="modal-panel">
+      <div class="modal-head">
+        <h2 id="settingsModalTitle">系统状态与研习卡片冷备份</h2>
+        <button type="button" class="icon-btn" id="closeSettingsBtn" aria-label="关闭">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="status-box" id="systemStatusBox">正在检测辞书与数据库状态...</div>
+
+        <div class="backup-section">
+          <h3>研习卡片导出与恢复</h3>
+          <p class="muted">个人研习卡片与复习进度保存在托管数据库。<b>JSON</b> 用于无损恢复备份；<b>Markdown</b> 便于导入 Notion / Obsidian 阅读。</p>
+          <div class="backup-actions">
+            <button type="button" class="primary-btn" id="exportJsonBtn">⬇ 导出 JSON 备份</button>
+            <button type="button" class="ghost-btn" id="exportMdBtn">📝 导出 Markdown</button>
+            <label class="ghost-btn file-btn">
+              ⬆ 导入 JSON 恢复
+              <input type="file" id="importJsonInput" accept="application/json,.json" hidden>
+            </label>
+          </div>
+          <label class="inline-check">
+            <input type="checkbox" id="importReplaceCheck">
+            <span>导入 JSON 前清空现有卡片</span>
+          </label>
+        </div>
+
+        <div id="authSettingsSection" class="backup-section hidden">
+          <h3>访问保护</h3>
+          <button type="button" class="danger-btn" id="logoutBtn">锁定并退出</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Auth Overlay -->
+  <div id="authOverlay" class="auth-overlay hidden">
+    <form id="authForm" class="auth-box">
+      <div class="brand-seal lg">漢</div>
+      <h2>汉语研习站访问解锁</h2>
+      <p class="muted">已启用 `APP_PASSWORD` 保护，请输入密码继续。</p>
+      <input id="authPasswordInput" type="password" class="search-input" placeholder="输入访问密码" required>
+      <p id="authErrorMsg" class="error-text hidden"></p>
+      <button type="submit" class="primary-btn full">解锁进入</button>
+    </form>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

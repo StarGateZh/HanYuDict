@@ -1,0 +1,38 @@
+{
+  "dict_dir": "D:/antigravity/MyDict/Dict",
+  "output_dir": "data",
+  "shard_max_rows": 210000,
+  "dictionaries": [
+    { "filename": "Modern Chinese Dictionary.ld2", "source_name": "现代汉语词典", "category": "base", "priority": 10, "enabled": true },
+    { "filename": "Modern Chinese Dictionary V3.ld2", "source_name": "现代汉语词典V3", "category": "base", "priority": 12, "enabled": true },
+    { "filename": "Chao Ji Xin Hua Zi Dian.ld2", "source_name": "超级新华字典", "category": "base", "priority": 15, "enabled": true },
+    { "filename": "International Standard Chinese characters Dictionary.ld2", "source_name": "国际标准汉字大字典", "category": "base", "priority": 18, "enabled": true },
+    { "filename": "Chinese Character Stroke Index.ld2", "source_name": "汉字五笔画检字", "category": "base", "priority": 20, "enabled": true },
+    { "filename": "Han Yu Ci Hai.ld2", "source_name": "汉语辞海", "category": "base", "priority": 25, "enabled": true },
+    { "filename": "Advanced Chinese Big Dictionary.ld2", "source_name": "高级汉语大词典", "category": "base", "priority": 28, "enabled": true },
+    { "filename": "Han Yu Da Ci Dian.ld2", "source_name": "汉语大词典", "category": "base", "priority": 30, "enabled": true },
+
+    { "filename": "Han Zi Ji Yin Zi Dian.ld2", "source_name": "汉字基因字典", "category": "etymology", "priority": 35, "enabled": true },
+    { "filename": "A Dictionary of Commonly-used Ancient Chinese Characters.ld2", "source_name": "古汉语常用字字典", "category": "etymology", "priority": 40, "enabled": true },
+    { "filename": "Shuo Wen Jie Zhi.ld2", "source_name": "说文解字", "category": "etymology", "priority": 45, "enabled": true },
+    { "filename": "Kangxi Dictionary.ld2", "source_name": "康熙字典", "category": "etymology", "priority": 50, "enabled": true },
+
+    { "filename": "Chinese Idiom Advance Dictionary.ld2", "source_name": "高级汉语成语词典", "category": "idiom", "priority": 55, "enabled": true },
+    { "filename": "Dictionary of Chinese Idioms.ld2", "source_name": "中华成语词典", "category": "idiom", "priority": 58, "enabled": true },
+    { "filename": "Little Dictionary of Chinese Idioms.ld2", "source_name": "小成语词典", "category": "idiom", "priority": 60, "enabled": true },
+    { "filename": "Chinese Synonym and Antonym Dictionary.ld2", "source_name": "汉语近反义词典", "category": "idiom", "priority": 65, "enabled": true },
+    { "filename": "Chinese Antonym Dictionary.ld2", "source_name": "汉语反义词典", "category": "idiom", "priority": 68, "enabled": true },
+    { "filename": "Chinese Two-Part Allegorical Saying.ld2", "source_name": "中华歇后语词典", "category": "idiom", "priority": 70, "enabled": true },
+    { "filename": "Zhong Guo Shi Ci Dian Gu Ci Dian.ld2", "source_name": "中国诗词典故词典", "category": "idiom", "priority": 75, "enabled": true },
+
+    { "filename": "Zhong Guo Wen Hua Shi Ci Dian.ld2", "source_name": "中国文化史词典", "category": "history", "priority": 80, "enabled": true },
+    { "filename": "Zhong Wen Wen Shi Ming Ren Ming Zhu Ci Dian.ld2", "source_name": "文史名人名著词典", "category": "history", "priority": 82, "enabled": true },
+    { "filename": "Chinese Ancient History Dictionary.ld2", "source_name": "中国古代历史词典", "category": "history", "priority": 85, "enabled": true },
+    { "filename": "A Dictionary of Modern Chinese History.ld2", "source_name": "中国近代史词典", "category": "history", "priority": 88, "enabled": true },
+    { "filename": "Zhong Guo Li Dai Zhi Guan Ci Dian.ld2", "source_name": "中国历代职官词典", "category": "history", "priority": 90, "enabled": true },
+    { "filename": "Zhong Guo Di Ming You Lai Ci Dian.ld2", "source_name": "中国地名由来词典", "category": "history", "priority": 92, "enabled": true },
+    { "filename": "China Showplace Dictionary.ld2", "source_name": "中国名胜词典", "category": "history", "priority": 95, "enabled": true },
+    { "filename": "Great Dictionary of Education.ld2", "source_name": "教育大辞典", "category": "history", "priority": 98, "enabled": true },
+    { "filename": "Compendium of Materia Medica.ld2", "source_name": "本草纲目", "category": "history", "priority": 99, "enabled": true }
+  ]
+}
