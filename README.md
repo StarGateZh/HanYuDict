@@ -51,7 +51,16 @@ uvicorn main:app --host 0.0.0.0 --port 3000
 | `HANYU_DB_PATH` | 否 | 只读辞书 `.db` 路径，默认 `./data/hanyu_dict.db` |
 | `EDGE_TTS_ENABLED` | 否 | 是否启用服务端 `edge-tts`，默认 `true` |
 
-## 部署（Enzonic Deploy / DeployVera + 自定义域名）
+## 部署与灾备恢复
+
+> **防宕机必读**：详见完整迁移与恢复指南 [**RECOVERY.md · 灾备恢复与跨平台迁移手册**](./RECOVERY.md)。
 
 1. 仓库根目录提供多阶段 `Dockerfile`，构建阶段自动执行 `scripts/compile_zh_db.py` 将 `data/*.jsonl.gz` 编译为含拼音与 FTS5 索引的 `/app/data/hanyu_dict.db`。
-2. 支持 **Enzonic Deploy**（3 GB/库 PostgreSQL 17 + 原生自定义域名 `CNAME -> cname.enzonic.dev` HTTPS）与 **DeployVera** 双平台独立部署。
+2. 支持 **Enzonic Deploy**（3 GB/库 PostgreSQL 17 + 原生自定义域名 `CNAME -> cname.enzonic.dev` HTTPS）与 **DeployVera** 双平台独立部署，也可随时用 `docker build` 或本地 `uvicorn` 10 分钟内迁移到 Render / Railway / Zeabur / VPS。
+3. **快速冷备份个人卡片**（含完整 SM-2 进度 JSON + Markdown 表格，自动存至被 `.gitignore` 忽略的 `backups/`）：
+
+```bash
+python scripts/backup_cards.py --url https://hanyu2.zhoujing.eu.org --prefix hanyu2
+# 恢复到任意新站点：
+python scripts/backup_cards.py --restore backups/hanyu2-latest.json --url https://新站点域名 --mode merge
+```
